@@ -132,6 +132,34 @@ class IslandSeek(c: Context, val onSeek: (Float) -> Unit) : View(c) {
     }
 }
 
+/** Damped spring curve on 0..1 (same idea as the open-source islands: real spring physics, not a canned overshoot). */
+class IslandSpring(private val zeta: Float) : android.animation.TimeInterpolator {
+    private val sett = 5.0
+    override fun getInterpolation(t: Float): Float {
+        val x = t.toDouble()
+        if (zeta >= 0.999f) return (1.0 - Math.exp(-sett * x) * (1.0 + sett * x)).toFloat()
+        val w = sett / zeta; val wd = w * Math.sqrt(1.0 - zeta * zeta)
+        return (1.0 - Math.exp(-sett * x) * (Math.cos(wd * x) + (zeta / Math.sqrt(1.0 - zeta * zeta)) * Math.sin(wd * x))).toFloat()
+    }
+}
+
+/** Draws the black rounded shape itself and clips its children to it. The window and the content are laid out ONCE;
+ *  the animation only moves this rectangle and repaints (no measure/layout per frame). */
+class IslandBox(c: Context) : FrameLayout(c) {
+    val shape = RectF(); var rad = 0f; var strokeW = 0f; var strokeCol = 0
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val path = Path()
+    override fun dispatchDraw(cv: Canvas) {
+        if (shape.width() < 1f || shape.height() < 1f) return
+        val r = Math.min(rad, Math.min(shape.width(), shape.height()) / 2f)
+        path.rewind(); path.addRoundRect(shape, r, r, Path.Direction.CW)
+        cv.drawPath(path, fill)
+        cv.save(); cv.clipPath(path); super.dispatchDraw(cv); cv.restore()
+        if (strokeW > 0f) { line.strokeWidth = strokeW; line.color = strokeCol; val i = strokeW / 2f; val ps = Path(); ps.addRoundRect(RectF(shape.left + i, shape.top + i, shape.right - i, shape.bottom - i), r, r, Path.Direction.CW); cv.drawPath(ps, line) }
+    }
+}
+
 /** The Dynamic Island: a black pill around the punch hole, drawn in a small overlay window that exists only while there is something to show. */
 class IslandHost(private val svc: MediaListener) {
     private val ctx: Context = svc
@@ -160,12 +188,14 @@ class IslandHost(private val svc: MediaListener) {
     private var music: MediaController? = null
     private var callStart = 0L
     private val lastText = HashMap<String, String>()
+    private val lastAtMap = HashMap<String, Long>()
+    private var recentSig = ""
+    private var recentAt = 0L
     private val ctrlCb = HashMap<MediaController, MediaController.Callback>()
 
     // window
     private var root: FrameLayout? = null
     private var box: FrameLayout? = null
-    private val bg = GradientDrawable().apply { setColor(Color.BLACK) }
     private var lp: WindowManager.LayoutParams? = null
     private var winL = 0; private var winT = 0
     private val cur = RectF(); private var curR = 0f
@@ -313,11 +343,16 @@ class IslandHost(private val svc: MediaListener) {
             }
             3 -> { timerItem = it; if (mode == 0) mode = 1; render(); scheduleTick() }
             else -> {
-                val prev = lastText[it.key]
-                val sig = it.title + "|" + it.text
-                if (prev == sig) return
-                lastText[it.key] = sig
-                if (lastText.size > 80) lastText.clear()
+                val now = SystemClock.elapsedRealtime()
+                val body = it.text.trim().removePrefix(it.title.trim() + ":").trim().lowercase()
+                val sig = body
+                if (lastText[it.key] == sig) return                       // same message re-posted (delivery / read state)
+                val lastAt = lastAtMap[it.key] ?: 0L
+                if (now - lastAt < 2500) { lastText[it.key] = sig; lastAtMap[it.key] = now; return }   // burst of re-posts of the same notification
+                if (recentSig == sig && now - recentAt < 8000) { lastText[it.key] = sig; return }       // same text under another key (summary / duplicate)
+                lastText[it.key] = sig; lastAtMap[it.key] = now; recentSig = sig; recentAt = now
+                if (lastText.size > 80) { lastText.clear(); lastAtMap.clear() }
+                if (mode == 2 && subject?.key == it.key && subject?.text == it.text) return
                 dotItem = it
                 if (callItem?.kind == 1) return
                 if (mode == 3) { if (cardKind == 0 && subject?.key == it.key) { subject = it; render() }; return }
@@ -694,17 +729,17 @@ class IslandHost(private val svc: MediaListener) {
                 val k = compactKind()
                 if (k == 0) { mode = 0; shrinkAway(); return }
                 val r = compactRect(k)
-                present(r, r.height() / 2, compactContent(k, r), 330, OvershootInterpolator(1.4f), false, 0)
+                present(r, r.height() / 2, compactContent(k, r), 420, 0.5f, false, 0)
                 if (k == 1 || k == 2) scheduleTick()
             }
             2 -> {
                 val it = subject ?: run { mode = 1; render(); return }
                 val r = bannerRect(it)
-                present(r, 56f * s, bannerContent(it), 340, OvershootInterpolator(1.1f), false, 0x26FFFFFF)
+                present(r, 56f * s, bannerContent(it), 420, 0.65f, false, 0x26FFFFFF)
             }
             4 -> {
                 val st = stateItem ?: run { mode = 1; render(); return }
-                present(stateRect(), 75f * s, stateContent(st), 340, OvershootInterpolator(1.2f), false, st.color and 0x00FFFFFF or (0xCC shl 24))
+                present(stateRect(), 75f * s, stateContent(st), 420, 0.6f, false, st.color and 0x00FFFFFF or (0xCC shl 24))
             }
             3 -> {
                 val r = cardRect()
@@ -713,7 +748,7 @@ class IslandHost(private val svc: MediaListener) {
                     2 -> { val it = callItem ?: run { mode = 1; render(); return }; callCard(it) }
                     else -> { val it = subject ?: run { mode = 1; render(); return }; notifCard(it, true) }
                 }
-                present(r, 60f * s, v, 360, OvershootInterpolator(1.0f), true, 0x26FFFFFF)
+                present(r, 60f * s, v, 440, 0.7f, true, 0x26FFFFFF)
                 scheduleTick()
             }
             else -> { shrinkAway() }
@@ -756,7 +791,7 @@ class IslandHost(private val svc: MediaListener) {
         var p = lp
         if (p == null) {
             p = WindowManager.LayoutParams(w, hh, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT)
             p.gravity = Gravity.TOP or Gravity.START
             p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
@@ -778,28 +813,28 @@ class IslandHost(private val svc: MediaListener) {
                 return super.dispatchTouchEvent(e)
             }
         }
-        val bx = FrameLayout(ctx)
-        bx.background = bg
-        bx.clipToOutline = true
-        bx.outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, curR) } }
+        val bx = IslandBox(ctx)
         bx.setOnTouchListener(gesture)
-        rt.addView(bx, FrameLayout.LayoutParams(1, 1))
+        rt.addView(bx, FrameLayout.LayoutParams(-1, -1))
         root = rt; box = bx
     }
 
     private fun applyCur() {
-        val bx = box ?: return
-        val p = bx.layoutParams as FrameLayout.LayoutParams
-        p.width = Math.max(1, cur.width().toInt()); p.height = Math.max(1, cur.height().toInt())
-        p.leftMargin = (cur.left - winL).toInt(); p.topMargin = (cur.top - winT).toInt()
-        bx.layoutParams = p
-        bg.cornerRadius = curR
-        bx.invalidateOutline()
+        val bx = box as? IslandBox ?: return
+        bx.shape.set(cur.left - winL, cur.top - winT, cur.right - winL, cur.bottom - winT)
+        bx.rad = curR
+        bx.invalidate()
     }
 
-    private fun present(t: RectF, r: Float, content: View, dur: Long, interp: Interpolator, canFocus: Boolean, stroke: Int) {
+    private fun placeContent(content: View, t: RectF) {
+        val p = (content.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(t.width().toInt(), t.height().toInt())
+        p.width = t.width().toInt(); p.height = t.height().toInt(); p.gravity = Gravity.TOP or Gravity.START
+        p.leftMargin = (t.left - winL).toInt(); p.topMargin = (t.top - winT).toInt()
+        content.layoutParams = p
+    }
+
+    private fun present(t: RectF, r: Float, content: View, dur: Long, zeta: Float, canFocus: Boolean, stroke: Int) {
         cancelAnim()
-        bg.setStroke(if (stroke == 0) 0 else Math.max(2, (2.5f * s).toInt()), stroke)
         val first = root == null || !attached
         val from = RectF(cur); var fromR = curR
         if (first) {
@@ -809,13 +844,13 @@ class IslandHost(private val svc: MediaListener) {
         }
         val union = RectF(from); union.union(t)
         setWindow(union, 44f * s, canFocus)
+        val bx = box as? IslandBox ?: return
+        bx.strokeW = if (stroke == 0) 0f else Math.max(2f, 2.5f * s); bx.strokeCol = stroke
+        bx.removeAllViews(); bx.addView(content); placeContent(content, t)
         applyCur()
-        val bx = box ?: return
-        bx.removeAllViews(); bx.addView(content, FrameLayout.LayoutParams(t.width().toInt(), t.height().toInt()).apply { gravity = Gravity.TOP or Gravity.START })
-        // content is laid out at the target size; the box clips it while it grows
         content.alpha = 0f
-        content.animate().alpha(1f).setStartDelay(if (first) 120 else 90).setDuration(190).start()
-        val a = ValueAnimator.ofFloat(0f, 1f); a.duration = dur; a.interpolator = interp
+        content.animate().alpha(1f).setStartDelay(if (first) 110 else 70).setDuration(180).start()
+        val a = ValueAnimator.ofFloat(0f, 1f); a.duration = dur; a.interpolator = IslandSpring(zeta)
         val fr = RectF(from); val tr = RectF(t)
         var cancelled = false
         a.addUpdateListener { va ->
@@ -829,10 +864,14 @@ class IslandHost(private val svc: MediaListener) {
             override fun onAnimationEnd(an: Animator) {
                 if (cancelled) return
                 cur.set(tr); curR = r
-                setWindow(tr, 8f * s, canFocus); applyCur()
+                setWindow(tr, 8f * s, canFocus)
+                (box as? IslandBox)?.let { b -> if (b.childCount > 0) placeContent(b.getChildAt(0), tr) }
+                applyCur()
             }
         })
-        anim = a; a.start()
+        anim = a
+        // start on the next frame so the freshly built content has been laid out and drawn once
+        bx.post { if (anim === a) a.start() }
     }
 
     private fun shrinkAway() {
@@ -841,8 +880,8 @@ class IslandHost(private val svc: MediaListener) {
         val ho = hole(); val cx = ho.centerX(); val cy = ho.centerY()
         val to = RectF(cx - ho.width() * 0.45f, cy - ho.height() * 0.45f, cx + ho.width() * 0.45f, cy + ho.height() * 0.45f)
         val from = RectF(cur); val fromR = curR
-        val a = ValueAnimator.ofFloat(0f, 1f); a.duration = 220; a.interpolator = AccelerateDecelerateInterpolator()
-        box?.getChildAt(0)?.animate()?.alpha(0f)?.setDuration(100)?.start()
+        val a = ValueAnimator.ofFloat(0f, 1f); a.duration = 240; a.interpolator = IslandSpring(1f)
+        (box as? IslandBox)?.getChildAt(0)?.animate()?.alpha(0f)?.setDuration(90)?.start()
         var cancelled = false
         a.addUpdateListener { va ->
             val f = va.animatedValue as Float
