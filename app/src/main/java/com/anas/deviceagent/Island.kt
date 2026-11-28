@@ -199,6 +199,7 @@ class IslandHost(private val svc: MediaListener) {
     private var audioCb: android.media.AudioDeviceCallback? = null
     private var music: MediaController? = null
     private var callStart = 0L
+    private var lastSig = ""
     private val lastText = HashMap<String, String>()
     private val lastAtMap = HashMap<String, Long>()
     private var recentSig = ""
@@ -781,6 +782,15 @@ class IslandHost(private val svc: MediaListener) {
     // ------------------------------------------------------------------ render
     private fun render() {
         if (!canShow()) { cancelAnim(); removeNow(); if (mode != 0 && !enabled()) mode = 0; return }
+        if (mode == 1) {
+            val k0 = compactKind()
+            if (k0 != 0) {
+                val r0 = compactRect(k0)
+                val sig = "$k0|${r0.left.toInt()}|${r0.top.toInt()}|${r0.right.toInt()}|${r0.bottom.toInt()}|${if (k0 == 5) dotItem?.color else 0}"
+                if (sig == lastSig && attached && root != null) return   // nothing changed: do not rebuild or restart the animation
+                lastSig = sig
+            } else lastSig = ""
+        } else lastSig = ""
         h.removeCallbacks(tick)
         timeTv = null; seekV = null; posTv = null; playIc = null; replyEt = null
         when (mode) {
@@ -959,7 +969,7 @@ class IslandHost(private val svc: MediaListener) {
         h.removeCallbacks(tick)
         hideKeyboard()
         try { if (attached) wm.removeView(root) } catch (e: Throwable) {}
-        attached = false; root = null; box = null; lp = null; focusable = false; cur.setEmpty()
+        lastSig = ""; attached = false; root = null; box = null; lp = null; focusable = false; cur.setEmpty()
     }
 
     private fun makeFocusable(et: EditText) {
