@@ -466,6 +466,7 @@ class LockService : android.app.Service() {
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
         if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
         running = true
+        Thread { LockAssets.load(this@LockService) }.start()
         return START_STICKY
     }
     override fun onDestroy() { running = false; if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }

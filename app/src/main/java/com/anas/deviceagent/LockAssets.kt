@@ -24,15 +24,11 @@ object LockAssets {
     @Synchronized fun load(ctx: Context) {
         if (photo != null && blurPC != null) return
         try {
-            val p = ctx.assets.open("lock_photo.jpg").use { BitmapFactory.decodeStream(it) }
-            val c = ctx.assets.open("lock_cut.png").use { BitmapFactory.decodeStream(it) }
-            val comp = p.copy(Bitmap.Config.ARGB_8888, true)
-            Canvas(comp).drawBitmap(c, 0f, 0f, null)
-            blurP = blur(p, 6, 5)
-            blurPC = blur(comp, 6, 5)
-            comp.recycle()
-            val a = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
-            glow = a
+            val p = photo ?: ctx.assets.open("lock_photo.jpg").use { BitmapFactory.decodeStream(it) }
+            val c = ctx.assets.open("lock_cut.webp").use { BitmapFactory.decodeStream(it) }
+            blurP = ctx.assets.open("lock_blur_p.png").use { BitmapFactory.decodeStream(it) }
+            blurPC = ctx.assets.open("lock_blur_pc.png").use { BitmapFactory.decodeStream(it) }
+            glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
             photo = p
         } catch (e: Throwable) {}
