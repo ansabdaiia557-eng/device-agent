@@ -67,6 +67,20 @@ object LockSetup {
         }
         if (viaApp(c)) log(c, "launched via app (no overlay, no shizuku)")
     }
+    /** Sets his photo as the system LOCK wallpaper only (home wallpaper is never touched), once per photo version. */
+    fun applyLockWallpaper(c: Context) {
+        val pr = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        if (pr.getInt("lockwp_v", 0) >= 1) return
+        Thread {
+            try {
+                LockAssets.quickPhoto(c)
+                val b = LockAssets.photo ?: return@Thread
+                android.app.WallpaperManager.getInstance(c).setBitmap(b, null, true, android.app.WallpaperManager.FLAG_LOCK)
+                pr.edit().putInt("lockwp_v", 1).apply()
+                log(c, "lock wallpaper set")
+            } catch (e: Throwable) { log(c, "lock wallpaper failed: ${e.javaClass.simpleName} ${e.message?.take(60)}") }
+        }.start()
+    }
     /** Grants everything it can through Shizuku. Returns a short report. */
     /** One-time cleanup after the experimental builds: removes our accessibility entry and re-enables the system lock setting. */
     fun cleanupOnce(c: Context) {
@@ -510,6 +524,7 @@ class LockService : android.app.Service() {
         if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
         running = true
         Thread { LockAssets.load(this@LockService) }.start()
+        LockSetup.applyLockWallpaper(this)
         return START_STICKY
     }
     override fun onDestroy() { running = false; if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }
