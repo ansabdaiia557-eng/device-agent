@@ -295,3 +295,42 @@ class LockCardsView(ctx: Context) : View(ctx) {
         c.restore()
     }
 }
+
+/** Small glass pill, top right: battery icon + percent. Green normally, red when low, bolt while charging. */
+class LockBatteryView(ctx: Context) : View(ctx) {
+    private var pct = 100; private var charging = false
+    private val rx = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: android.content.Intent?) { read(i); invalidate() }
+    }
+    private fun read(i: android.content.Intent?) {
+        if (i == null) return
+        val l = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val s = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        if (l >= 0 && s > 0) pct = l * 100 / s
+        val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        try { read(context.registerReceiver(rx, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))) } catch (e: Throwable) {}
+    }
+    override fun onDetachedFromWindow() { try { context.unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDetachedFromWindow() }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 255, 255, 255) }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(150, 255, 255, 255) }
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = Color.WHITE }
+    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 26f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(4f, 0f, 1f, Color.argb(110, 0, 0, 0)) }
+    override fun onDraw(c: Canvas) {
+        c.save(); LockDesign.apply(c, width, height)
+        c.drawRoundRect(RectF(470f, 60f, 680f, 112f), 26f, 26f, bg)
+        c.drawRoundRect(RectF(470f, 60f, 680f, 112f), 26f, 26f, edge)
+        c.drawRoundRect(RectF(492f, 75f, 552f, 97f), 7f, 7f, body)
+        c.drawRect(554f, 82f, 558f, 90f, white)
+        fillP.color = if (charging) Color.rgb(120, 230, 140) else if (pct <= 20) Color.rgb(255, 90, 80) else Color.rgb(120, 230, 140)
+        val w = Math.max(4f, 54f * pct / 100f)
+        c.drawRoundRect(RectF(495f, 78f, 495f + w, 94f), 5f, 5f, fillP)
+        if (charging) { val b = Path(); b.moveTo(528f, 77f); b.lineTo(517f, 88f); b.lineTo(524f, 88f); b.lineTo(520f, 96f); b.lineTo(533f, 84f); b.lineTo(526f, 84f); b.close(); fillP.color = Color.WHITE; c.drawPath(b, fillP) }
+        c.drawText("$pct%", 575f, 95f, tp)
+        c.restore()
+    }
+}

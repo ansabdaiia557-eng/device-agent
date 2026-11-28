@@ -112,6 +112,7 @@ class LockActivity : Activity(), SensorEventListener {
     private lateinit var stage: FrameLayout
     private lateinit var clock: LockClockView
     private lateinit var dateV: LockClockView
+    private lateinit var batV: LockBatteryView
     private lateinit var photoV: LockPhotoView
     private var entOff = 0f
     private lateinit var figure: LockFigureView
@@ -158,6 +159,7 @@ class LockActivity : Activity(), SensorEventListener {
         dateV = LockClockView(this, true)
         figure = LockFigureView(this).also { stage.addView(it) }
         stage.addView(dateV)
+        batV = LockBatteryView(this).also { stage.addView(it) }
         dim = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
         stage.addView(dim)
         cards = LockCardsView(this).also { stage.addView(it) }
@@ -183,7 +185,7 @@ class LockActivity : Activity(), SensorEventListener {
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, figure, cards)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
         cards.expand = 0f; cards.scroll = 0f; applyExpand(0f); unlocking = false
     }
 
@@ -196,18 +198,18 @@ class LockActivity : Activity(), SensorEventListener {
         h.removeCallbacks(startRun)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!pm.isInteractive || !hasWindowFocus()) return
-        stage.postOnAnimation { h.postDelayed(startRun, 350) }
+        stage.postOnAnimation { h.post(startRun) }
     }
 
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
         val t = if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        for (v in listOf<View>(photoV, clock, dateV, figure, cards)) v.setLayerType(t, null)
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards)) v.setLayerType(t, null)
     }
 
     /** iPhone-style sequence: photo, then clock, then date, then the cards rise as one drawer. All on the GPU (alpha and translation only). */
@@ -216,16 +218,17 @@ class LockActivity : Activity(), SensorEventListener {
         val dp = resources.displayMetrics.density
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; cards.alpha = 0f
-        LockService.hideShield(120)
+        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f
+        LockService.hideShield(40)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
         val ease = DecelerateInterpolator(2f)
-        clock.animate().alpha(1f).setStartDelay(115).setDuration(375).setInterpolator(ease).start()
-        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 115; duration = 375; interpolator = ease
+        clock.animate().alpha(1f).setStartDelay(0).setDuration(375).setInterpolator(ease).start()
+        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 0; duration = 375; interpolator = ease
             addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
-        dateV.animate().alpha(1f).translationY(0f).setStartDelay(250).setDuration(300).setInterpolator(ease).start()
-        cards.animate().alpha(1f).translationY(0f).setStartDelay(390).setDuration(525).setInterpolator(ease)
+        dateV.animate().alpha(1f).translationY(0f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
+        batV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
+        cards.animate().alpha(1f).translationY(0f).setStartDelay(275).setDuration(525).setInterpolator(ease)
             .withEndAction { layers(false) }.start()
     }
 
@@ -264,6 +267,7 @@ class LockActivity : Activity(), SensorEventListener {
         clock.scaleX = 1f - 0.5f * e; clock.scaleY = clock.scaleX
         clock.alpha = 1f - 0.2f * e
         dateV.alpha = 1f - e
+        batV.alpha = 1f - e
         if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
     }
     private fun animExpand(to: Boolean) {
