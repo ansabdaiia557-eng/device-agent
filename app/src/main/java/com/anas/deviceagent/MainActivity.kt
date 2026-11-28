@@ -294,6 +294,7 @@ class MainActivity : Activity() {
             }
             addView(Button(this@MainActivity).apply { text = "إلغاء الإشعارات العائمة (النظام)"; setOnClickListener { headsUp(0) } })
             addView(Button(this@MainActivity).apply { text = "رجّع الإشعارات العائمة"; setOnClickListener { headsUp(1) } })
+            addView(Button(this@MainActivity).apply { text = "ضبط مكان الكاميرا"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else { i.calibrate(); Toast.makeText(this@MainActivity, "اخرج لأي شاشة: اسحب الدايرة الخضرا على العدسة وظبط الحجم بـ + و −", Toast.LENGTH_LONG).show() } } })
             addView(Button(this@MainActivity).apply { text = "جرّب الجزيرة"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else i.demo() } })
             addView(Button(this@MainActivity).apply {
                 text = "تفعيل شاشة القفل الجديدة (يمنح كل الأذونات)"

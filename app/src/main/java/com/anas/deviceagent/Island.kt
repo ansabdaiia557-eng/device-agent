@@ -143,6 +143,18 @@ class IslandSpring(private val zeta: Float) : android.animation.TimeInterpolator
     }
 }
 
+/** Ring (unread) or static arc (music) around the camera hole. */
+class IslandRingView(c: Context, private val col: Int, private val arc: Boolean, private val hh: Float) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = col }
+    override fun onDraw(cv: Canvas) {
+        val w = hh * 0.09f; p.strokeWidth = w
+        val cx = width / 2f; val cy = height / 2f
+        val r = Math.min(width, height) / 2f - hh * 0.14f
+        val rc = RectF(cx - r, cy - r, cx + r, cy + r)
+        if (arc) cv.drawArc(rc, 210f, 290f, false, p) else cv.drawCircle(cx, cy, r, p)
+    }
+}
+
 /** Draws the black rounded shape itself and clips its children to it. The window and the content are laid out ONCE;
  *  the animation only moves this rectangle and repaints (no measure/layout per frame). */
 class IslandBox(c: Context) : FrameLayout(c) {
@@ -494,17 +506,63 @@ class IslandHost(private val svc: MediaListener) {
     }
 
     private fun hole(): RectF {
-        var r: RectF? = null
-        if (Build.VERSION.SDK_INT >= 30) try {
-            val d = (ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
-            val b = d?.cutout?.boundingRects?.firstOrNull { it.top < 320 }
-            if (b != null) r = RectF(b)
-        } catch (e: Throwable) {}
-        if (r == null) r = RectF(63f * s, 50f * s, 107f * s, 94f * s)
+        val calR = pr.getInt("cam_r", 0)
+        val r: RectF
+        if (calR > 0) {
+            val cx = pr.getInt("cam_cx", 0).toFloat(); val cy = pr.getInt("cam_cy", 0).toFloat()
+            r = RectF(cx - calR, cy - calR, cx + calR, cy + calR)
+        } else {
+            var b: RectF? = null
+            if (Build.VERSION.SDK_INT >= 30) try {
+                val d = (ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
+                val c = d?.cutout?.boundingRects?.firstOrNull { it.top < 320 }
+                if (c != null) b = RectF(c)
+            } catch (e: Throwable) {}
+            // realme reports a box about as tall as the status bar, twice the real hole: keep its centre, shrink to ~55%
+            val cx = b?.centerX() ?: (99f * s); val cy = b?.centerY() ?: (54f * s)
+            val dia = if (b != null) Math.min(b.width(), b.height()) * 0.55f else 58f * s
+            r = RectF(cx - dia / 2, cy - dia / 2, cx + dia / 2, cy + dia / 2)
+        }
         val dx = pr.getInt("island_dx", 0).toFloat(); val dy = pr.getInt("island_dy", 0).toFloat()
         r.offset(dx, dy)
         return r
     }
+    /** One-time calibration: drag the green ring onto the camera hole, size it with + and -, save. */
+    fun calibrate() {
+        h.post {
+            try {
+                val hr = hole(); var cx = hr.centerX(); var cy = hr.centerY(); var rad = hr.width() / 2f
+                val v = object : FrameLayout(ctx) {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * s; color = Color.rgb(60, 255, 120) }
+                    val bgp = Paint().apply { color = Color.argb(235, 0, 0, 0) }
+                    var lx = 0f; var ly = 0f
+                    override fun dispatchDraw(cv: Canvas) { cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgp); cv.drawCircle(cx, cy, rad, p); super.dispatchDraw(cv) }
+                    override fun onTouchEvent(e: MotionEvent): Boolean {
+                        when (e.action) { MotionEvent.ACTION_DOWN -> { lx = e.x; ly = e.y }
+                            MotionEvent.ACTION_MOVE -> { cx += e.x - lx; cy += e.y - ly; lx = e.x; ly = e.y; invalidate() } }
+                        return true
+                    }
+                }
+                v.setWillNotDraw(false)
+                fun btn(t: String, x: Float, y: Float, w: Float, act: () -> Unit) {
+                    val b = android.widget.Button(ctx).apply { text = t; setOnClickListener { act() }; isAllCaps = false }
+                    v.addView(b, FrameLayout.LayoutParams((w * s).toInt(), (120 * s).toInt()).apply { leftMargin = (x * s).toInt(); topMargin = (y * s).toInt() })
+                }
+                val lpp = WindowManager.LayoutParams(-1, (620 * s).toInt(), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
+                lpp.gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= 30) lpp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                lpp.title = "IslandCalib"
+                btn("−", 40f, 330f, 220f) { rad = Math.max(6f * s, rad - 1.5f * s); v.invalidate() }
+                btn("+", 300f, 330f, 220f) { rad += 1.5f * s; v.invalidate() }
+                btn("حفظ", 560f, 330f, 220f) { pr.edit().putInt("cam_cx", cx.toInt()).putInt("cam_cy", cy.toInt()).putInt("cam_r", rad.toInt()).putInt("island_dx", 0).putInt("island_dy", 0).apply(); try { wm.removeView(v) } catch (e: Throwable) {}; demo() }
+                btn("إلغاء", 820f, 330f, 220f) { try { wm.removeView(v) } catch (e: Throwable) {} }
+                btn("رجوع للتلقائي", 40f, 470f, 500f) { pr.edit().remove("cam_r").apply(); try { wm.removeView(v) } catch (e: Throwable) {}; demo() }
+                wm.addView(v, lpp)
+            } catch (e: Throwable) {}
+        }
+    }
+
     private fun sc() = pr.getInt("island_sc", 100) / 100f
 
     private fun textW(t: String, size: Float, bold: Boolean): Float { val p = Paint(Paint.ANTI_ALIAS_FLAG); p.typeface = if (bold) cairoB else cairoM; p.textSize = size; return p.measureText(t) }
@@ -521,6 +579,7 @@ class IslandHost(private val svc: MediaListener) {
 
     private fun compactRect(kind: Int): RectF {
         val ho = hole(); val hh = ho.height(); val k = sc()
+        if (kind == 4 || kind == 5) { val rad = hh / 2 + hh * 0.38f * k; return RectF(ho.centerX() - rad, ho.centerY() - rad, ho.centerX() + rad, ho.centerY() + rad) }
         val padV = hh * 0.34f * k; val padL = hh * 0.55f * k; val padR = hh * 0.5f * k
         var extra = 0f
         val ts = hh * 0.6f
@@ -543,8 +602,8 @@ class IslandHost(private val svc: MediaListener) {
         when (kind) {
             1 -> { add(IslandIcon(ctx, 4, Color.rgb(60, 220, 110)), ic, ic, rowL); val t = label(callText(), 0); timeTv = t; f.addView(t, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = rowL + ic + (hh * 0.18f).toInt(); gravity = Gravity.CENTER_VERTICAL or Gravity.START }) }
             2 -> { add(IslandIcon(ctx, 8, Color.rgb(255, 190, 70)), ic, ic, rowL); val t = label(timerText(), 0); timeTv = t; f.addView(t, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = rowL + ic + (hh * 0.18f).toInt(); gravity = Gravity.CENTER_VERTICAL or Gravity.START }) }
-            4 -> { val e = IslandEq(ctx); add(e, (ic * 0.95f).toInt(), (ic * 0.9f).toInt(), rowL) }
-            5 -> { val d = dotItem; val c = d?.color ?: Color.rgb(37, 211, 102); val v = View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) } }; add(v, (hh * 0.4f * k).toInt(), (hh * 0.4f * k).toInt(), (rowL + hh * 0.1f).toInt()) }
+            4 -> f.addView(IslandRingView(ctx, Color.rgb(60, 220, 110), true, hh), FrameLayout.LayoutParams(-1, -1))
+            5 -> f.addView(IslandRingView(ctx, dotItem?.color ?: Color.rgb(37, 211, 102), false, hh), FrameLayout.LayoutParams(-1, -1))
         }
         return f
     }
