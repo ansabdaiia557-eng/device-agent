@@ -700,7 +700,7 @@ class IslandHost(private val svc: MediaListener) {
     private fun buildRoot() {
         val rt = object : FrameLayout(ctx) {
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-                if (e.action == MotionEvent.ACTION_OUTSIDE) { if (mode == 3 && !focusable) { h.post { closeToCompact() } }; return false }
+                if (e.action == MotionEvent.ACTION_OUTSIDE) { if (mode == 3 && !this@IslandHost.focusable) { h.post { closeToCompact() } }; return false }
                 return super.dispatchTouchEvent(e)
             }
         }
