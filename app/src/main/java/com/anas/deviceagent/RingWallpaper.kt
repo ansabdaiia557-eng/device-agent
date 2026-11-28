@@ -608,7 +608,7 @@ class RingWallpaper : WallpaperService() {
                 }
                 val lock = NotifState.show(this@RingWallpaper)
                 val musicCard = lock && playing && (MusicState.songTitle.isNotBlank() || MusicState.songArtist.isNotBlank())
-                val hasCards = lock && (musicCard || NotifState.items.isNotEmpty())
+                val hasCards = lock && musicCard
                 val fr = surfaceHolder.surfaceFrame
                 val sw = fr.width(); val sh = fr.height()
                 if (hasCards && sw > 0 && sh > 0) {
@@ -621,7 +621,7 @@ class RingWallpaper : WallpaperService() {
                         b!!.eraseColor(Color.TRANSPARENT)
                         val cv = Canvas(b)
                         cv.translate(0f, -(sh - rh).toFloat())
-                        NotifRender.draw(cv, sw.toFloat(), sh.toFloat(), true, playing)
+                        NotifRender.draw(cv, sw.toFloat(), sh.toFloat(), true, playing, false)
                         g.setOverlay(b, rh.toFloat() / sh)
                     }
                 } else if (ovKey != 0) { g.setOverlay(null, 0f); ovKey = 0 }

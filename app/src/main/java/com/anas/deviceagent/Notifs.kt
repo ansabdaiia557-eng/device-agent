@@ -126,9 +126,9 @@ object NotifRender {
     }
 
     /** Draws the cards in the lower part of a w x h screen. */
-    fun draw(c: Canvas, w: Float, h: Float, music: Boolean, playing: Boolean) {
+    fun draw(c: Canvas, w: Float, h: Float, music: Boolean, playing: Boolean, withNotifs: Boolean = true) {
         val s = w / 720f
-        val items = NotifState.items
+        val items = if (withNotifs) NotifState.items else emptyList()
         val showMusic = music && playing && (MusicState.songTitle.isNotBlank() || MusicState.songArtist.isNotBlank())
         if (!showMusic && items.isEmpty()) return
         val nH = 112f * s; val gap = 16f * s; val mH = 210f * s
