@@ -261,6 +261,24 @@ class MainActivity : Activity() {
             addView(lockStatus)
             addView(Button(this@MainActivity).apply { text = "تحديث الحالة"; setOnClickListener { lockStatus.text = LockSetup.status(this@MainActivity) } })
             addView(lockCb)
+            addView(TextView(this@MainActivity).apply { text = "الجزيرة (Dynamic Island)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "الجزيرة مفعّلة"; isChecked = prefs.getBoolean("island_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("island_on", on).apply(); run { MediaListener.inst?.let { l -> MediaListener.island?.stop(); MediaListener.island = IslandHost(l).also { x -> x.start() } } } } })
+            fun islandBar(label: String, key: String, min: Int, max: Int, def: Int) {
+                val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
+                addView(tv)
+                addView(android.widget.SeekBar(this@MainActivity).apply {
+                    this.max = max - min; progress = prefs.getInt(key, def) - min
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, u: Boolean) { tv.text = "$label: ${p + min}" }
+                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { prefs.edit().putInt(key, (sb?.progress ?: 0) + min).apply(); MediaListener.island?.demo() }
+                    })
+                })
+            }
+            islandBar("الحجم %", "island_sc", 70, 150, 100)
+            islandBar("إزاحة أفقية (px)", "island_dx", -80, 80, 0)
+            islandBar("إزاحة رأسية (px)", "island_dy", -80, 80, 0)
+            addView(Button(this@MainActivity).apply { text = "جرّب الجزيرة"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else i.demo() } })
             addView(Button(this@MainActivity).apply {
                 text = "تفعيل شاشة القفل الجديدة (يمنح كل الأذونات)"
                 setOnClickListener {
