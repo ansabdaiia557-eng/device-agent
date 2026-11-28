@@ -296,9 +296,15 @@ class LockCardsView(ctx: Context) : View(ctx) {
     }
 }
 
-/** Small glass pill, top right: battery icon + percent. Green normally, red when low, bolt while charging. */
+/** Two floating glass capsules at the top: signal bars + carrier (left), wifi + battery with percent (right). */
 class LockBatteryView(ctx: Context) : View(ctx) {
     private var pct = 100; private var charging = false
+    private var carrier = ""; private var sig = -1; private var wifi = -1
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private var running = false
+    private val poll = object : Runnable { override fun run() { if (!running) return; readNet(); invalidate(); h.postDelayed(this, 5000L) } }
+    fun start() { if (running) return; running = true; h.post(poll) }
+    fun stop() { running = false; h.removeCallbacks(poll) }
     private val rx = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context?, i: android.content.Intent?) { read(i); invalidate() }
     }
@@ -309,28 +315,67 @@ class LockBatteryView(ctx: Context) : View(ctx) {
         val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
         charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
     }
+    private fun readNet() {
+        try {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+            carrier = tm.networkOperatorName ?: ""
+            sig = if (tm.simState == android.telephony.TelephonyManager.SIM_STATE_READY) { try { tm.signalStrength?.level ?: 4 } catch (e: Throwable) { 4 } } else -1
+        } catch (e: Throwable) { carrier = ""; sig = -1 }
+        wifi = -1
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                @Suppress("DEPRECATION") val rssi = wm.connectionInfo?.rssi ?: -60
+                wifi = android.net.wifi.WifiManager.calculateSignalLevel(rssi, 4)
+            }
+        } catch (e: Throwable) { wifi = -1 }
+    }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         try { read(context.registerReceiver(rx, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))) } catch (e: Throwable) {}
+        readNet()
     }
-    override fun onDetachedFromWindow() { try { context.unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { stop(); try { context.unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDetachedFromWindow() }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 255, 255, 255) }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(150, 255, 255, 255) }
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = Color.WHITE }
     private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 26f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(4f, 0f, 1f, Color.argb(110, 0, 0, 0)) }
+    private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 255, 255, 255) }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.5f; strokeCap = Paint.Cap.ROUND }
+    private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 24f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(4f, 0f, 1f, Color.argb(110, 0, 0, 0)) }
+    private fun capsule(c: Canvas, r: RectF) { c.drawRoundRect(r, 24f, 24f, bg); c.drawRoundRect(r, 24f, 24f, edge) }
     override fun onDraw(c: Canvas) {
         c.save(); LockDesign.apply(c, width, height)
-        c.drawRoundRect(RectF(470f, 60f, 680f, 112f), 26f, 26f, bg)
-        c.drawRoundRect(RectF(470f, 60f, 680f, 112f), 26f, 26f, edge)
-        c.drawRoundRect(RectF(492f, 75f, 552f, 97f), 7f, 7f, body)
-        c.drawRect(554f, 82f, 558f, 90f, white)
+        val top = 52f; val bot = 100f; val cy = 76f
+        // left capsule: bars + carrier
+        val name = TextUtils.ellipsize(carrier.ifBlank { if (sig < 0) "No service" else "" }, tp, 190f, TextUtils.TruncateAt.END).toString()
+        val tw = tp.measureText(name)
+        val lw = 20f + 34f + (if (name.isNotEmpty()) 12f + tw else 0f) + 20f
+        capsule(c, RectF(120f, top, 120f + lw, bot))
+        for (k in 0..3) { val bh = 8f + k * 5f; val x = 140f + k * 9f
+            c.drawRoundRect(RectF(x, cy + 10f - bh, x + 6f, cy + 10f), 2f, 2f, if (sig >= 0 && k <= Math.max(sig, 1) - 1 + (if (sig >= 4) 0 else 0)) white else dim) }
+        if (name.isNotEmpty()) c.drawText(name, 140f + 34f + 12f, cy + 8f, tp)
+        // right capsule: wifi + battery
+        val pt = "$pct%"; val pw = tp.measureText(pt)
+        val rw = 20f + (if (wifi >= 0) 34f + 14f else 0f) + 60f + 6f + 10f + pw + 18f
+        val rl = 680f - rw
+        capsule(c, RectF(rl, top, 680f, bot))
+        var x = rl + 20f
+        if (wifi >= 0) {
+            val wx = x + 17f; val wy = cy + 9f
+            for (k in 0..2) { val r = 7f + k * 7f; arc.color = if (k < wifi) Color.WHITE else Color.argb(90, 255, 255, 255); c.drawArc(RectF(wx - r, wy - r, wx + r, wy + r), 225f, 90f, false, arc) }
+            c.drawCircle(wx, wy, 2.5f, white)
+            x += 34f + 14f
+        }
+        c.drawRoundRect(RectF(x, cy - 11f, x + 60f, cy + 11f), 7f, 7f, body)
+        c.drawRect(x + 62f, cy - 4f, x + 66f, cy + 4f, white)
         fillP.color = if (charging) Color.rgb(120, 230, 140) else if (pct <= 20) Color.rgb(255, 90, 80) else Color.rgb(120, 230, 140)
-        val w = Math.max(4f, 54f * pct / 100f)
-        c.drawRoundRect(RectF(495f, 78f, 495f + w, 94f), 5f, 5f, fillP)
-        if (charging) { val b = Path(); b.moveTo(528f, 77f); b.lineTo(517f, 88f); b.lineTo(524f, 88f); b.lineTo(520f, 96f); b.lineTo(533f, 84f); b.lineTo(526f, 84f); b.close(); fillP.color = Color.WHITE; c.drawPath(b, fillP) }
-        c.drawText("$pct%", 575f, 95f, tp)
+        c.drawRoundRect(RectF(x + 3f, cy - 8f, x + 3f + Math.max(4f, 54f * pct / 100f), cy + 8f), 5f, 5f, fillP)
+        if (charging) { val b = Path(); b.moveTo(x + 36f, cy - 9f); b.lineTo(x + 25f, cy + 2f); b.lineTo(x + 32f, cy + 2f); b.lineTo(x + 28f, cy + 10f); b.lineTo(x + 41f, cy - 2f); b.lineTo(x + 34f, cy - 2f); b.close(); fillP.color = Color.WHITE; c.drawPath(b, fillP) }
+        c.drawText(pt, x + 66f + 10f, cy + 8f, tp)
         c.restore()
     }
 }

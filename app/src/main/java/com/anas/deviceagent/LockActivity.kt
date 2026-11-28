@@ -222,7 +222,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
@@ -237,7 +237,7 @@ class LockActivity : Activity(), SensorEventListener {
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         layers(true)
         photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f
-        musicV.start()
+        musicV.start(); batV.start()
         LockService.hideShield(40)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
@@ -260,7 +260,7 @@ class LockActivity : Activity(), SensorEventListener {
         if (hidden) scheduleEntrance()
         try { sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager; sm?.registerListener(this, sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI) } catch (e: Throwable) {}
     }
-    override fun onPause() { super.onPause(); musicV.stop(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
+    override fun onPause() { super.onPause(); musicV.stop(); batV.stop(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         val dp = resources.displayMetrics.density
@@ -525,6 +525,7 @@ class LockService : android.app.Service() {
         running = true
         Thread { LockAssets.load(this@LockService) }.start()
         LockSetup.applyLockWallpaper(this)
+        if (Sh.granted()) Thread { try { Sh.exec(listOf("pm", "grant", packageName, "android.permission.READ_PHONE_STATE"), 6, 80) } catch (e: Throwable) {} }.start()
         return START_STICKY
     }
     override fun onDestroy() { running = false; if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }
