@@ -519,7 +519,7 @@ class IslandHost(private val svc: MediaListener) {
                 if (c != null) b = RectF(c)
             } catch (e: Throwable) {}
             // realme reports a box about as tall as the status bar, twice the real hole: keep its centre, shrink to ~55%
-            val cx = b?.centerX() ?: (99f * s); val cy = b?.centerY() ?: (54f * s)
+            val cx = (b?.centerX() ?: (99f * s)) + 20f * s; val cy = (b?.centerY() ?: (54f * s)) + 15f * s   // measured from a photo: island sat ~20 px left and ~15 px above the lens
             val dia = if (b != null) Math.min(b.width(), b.height()) * 0.55f else 58f * s
             r = RectF(cx - dia / 2, cy - dia / 2, cx + dia / 2, cy + dia / 2)
         }
