@@ -12,6 +12,7 @@ object MusicGate {
     private val deny = listOf("youtube", "netflix", "tiktok", "musically", "instagram", "facebook", "whatsapp", "telegram",
         "twitter", "snapchat", "chrome", "firefox", "opera", "edge", "browser", "mxtech", "vlc", "primevideo", "disney", "hotstar",
         "shahid", "watchit", "twitch", "kwai", "likee", "zoom", "meet", "discord", "game", "reddit", "linkedin", "pinterest", "video", "player.video")
+    fun songPkg(pkg: String): Boolean { val p = pkg.lowercase(); return !(deny.any { p.contains(it) } && !p.contains("youtube.music")) }
     private var checkedAt = 0L
     private var lastOk = false
     private var okSince = 0L

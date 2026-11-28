@@ -113,6 +113,9 @@ class LockActivity : Activity(), SensorEventListener {
     private lateinit var clock: LockClockView
     private lateinit var dateV: LockClockView
     private lateinit var batV: LockBatteryView
+    private lateinit var musicV: LockMusicView
+    private var hitMusic = 0
+    private var musicMode = 0
     private lateinit var photoV: LockPhotoView
     private var entOff = 0f
     private lateinit var figure: LockFigureView
@@ -163,6 +166,7 @@ class LockActivity : Activity(), SensorEventListener {
         dim = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
         stage.addView(dim)
         cards = LockCardsView(this).also { stage.addView(it) }
+        musicV = LockMusicView(this).also { stage.addView(it) }
         val root = FrameLayout(this); root.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         immersive()
@@ -185,7 +189,7 @@ class LockActivity : Activity(), SensorEventListener {
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
         cards.expand = 0f; cards.scroll = 0f; applyExpand(0f); unlocking = false
     }
 
@@ -204,12 +208,12 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
         val t = if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards)) v.setLayerType(t, null)
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV)) v.setLayerType(t, null)
     }
 
     /** iPhone-style sequence: photo, then clock, then date, then the cards rise as one drawer. All on the GPU (alpha and translation only). */
@@ -218,7 +222,8 @@ class LockActivity : Activity(), SensorEventListener {
         val dp = resources.displayMetrics.density
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f
+        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f
+        musicV.start()
         LockService.hideShield(40)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
@@ -228,6 +233,7 @@ class LockActivity : Activity(), SensorEventListener {
             addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
         dateV.animate().alpha(1f).translationY(0f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         batV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
+        musicV.animate().alpha(1f).setStartDelay(330).setDuration(300).setInterpolator(ease).start()
         cards.animate().alpha(1f).translationY(0f).setStartDelay(275).setDuration(525).setInterpolator(ease)
             .withEndAction { layers(false) }.start()
     }
@@ -240,7 +246,7 @@ class LockActivity : Activity(), SensorEventListener {
         if (hidden) scheduleEntrance()
         try { sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager; sm?.registerListener(this, sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI) } catch (e: Throwable) {}
     }
-    override fun onPause() { super.onPause(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
+    override fun onPause() { super.onPause(); musicV.stop(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         val dp = resources.displayMetrics.density
@@ -268,6 +274,7 @@ class LockActivity : Activity(), SensorEventListener {
         clock.alpha = 1f - 0.2f * e
         dateV.alpha = 1f - e
         batV.alpha = 1f - e
+        musicV.fade = 1f - e; musicV.invalidate()
         if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
     }
     private fun animExpand(to: Boolean) {
@@ -288,8 +295,41 @@ class LockActivity : Activity(), SensorEventListener {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean { onTouch(ev); return true }
 
+    private fun animMusic(to: Boolean) {
+        val from = musicV.open
+        ValueAnimator.ofFloat(from, if (to) 1f else 0f).apply { duration = 260; interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { musicV.open = it.animatedValue as Float; musicV.invalidate() }; start() }
+    }
+    /** Touches while the full music card is open. */
+    private fun musicTouch(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y; musicMode = musicV.cardHit(ev.x, ev.y)
+                if (musicMode == 4) { musicV.seekDrag = musicV.fracX(ev.x, LockMusicView.SEEK_L, LockMusicView.SEEK_R); musicV.invalidate() }
+                if (musicMode == 5) { musicV.volDrag = musicV.fracX(ev.x, LockMusicView.VOL_L, LockMusicView.VOL_R); musicV.setVol(musicV.volDrag) } }
+            MotionEvent.ACTION_MOVE -> {
+                if (musicMode == 4) { musicV.seekDrag = musicV.fracX(ev.x, LockMusicView.SEEK_L, LockMusicView.SEEK_R); musicV.invalidate() }
+                if (musicMode == 5) { musicV.volDrag = musicV.fracX(ev.x, LockMusicView.VOL_L, LockMusicView.VOL_R); musicV.setVol(musicV.volDrag) }
+                if ((musicMode == 6 || musicMode == 7) && ev.y - downY > 140f) { animMusic(false); musicMode = 0 }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val moved = Math.hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()) > ViewConfiguration.get(this).scaledTouchSlop
+                val up = ev.actionMasked == MotionEvent.ACTION_UP
+                when (musicMode) {
+                    4 -> if (up) musicV.seekTo(musicV.fracX(ev.x, LockMusicView.SEEK_L, LockMusicView.SEEK_R)) else musicV.seekDrag = -1f
+                    5 -> musicV.volDrag = -1f
+                    1 -> if (up && !moved) musicV.prev()
+                    2 -> if (up && !moved) musicV.playPause()
+                    3 -> if (up && !moved) musicV.next()
+                    7 -> if (up && !moved) animMusic(false)
+                }
+                musicMode = 0
+            }
+        }
+    }
+
     private fun onTouch(ev: MotionEvent) {
         if (unlocking) return
+        if (musicV.isOpen || (musicV.open > 0f && musicMode != 0)) { musicTouch(ev); return }
         val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         when (ev.actionMasked) {
@@ -297,6 +337,7 @@ class LockActivity : Activity(), SensorEventListener {
                 downX = ev.x; downY = ev.y; mode = 0
                 hitCard = cards.cardAt(ev.x, ev.y); hitBtn = cards.buttonAt(ev.x, ev.y); hitClear = cards.clearAllAt(ev.x, ev.y)
                 scroll0 = cards.scroll
+                hitMusic = musicV.pillHit(ev.x, ev.y)
                 vt?.recycle(); vt = VelocityTracker.obtain(); vt?.addMovement(ev)
                 stage.animate().cancel()
             }
@@ -305,6 +346,7 @@ class LockActivity : Activity(), SensorEventListener {
                 val dx = ev.x - downX; val dy = ev.y - downY
                 if (mode == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
                     val e = cards.expand > 0.5f
+                    if (hitMusic != 0) hitMusic = 0
                     mode = if (Math.abs(dx) > Math.abs(dy)) { if (hitCard >= 0 && dx > 0) 1 else 9 }
                     else if (dy < 0) {
                         if (e) { if (downY > H * 0.93f) 2 else 4 }
@@ -347,6 +389,7 @@ class LockActivity : Activity(), SensorEventListener {
     }
 
     private fun tap(x: Float, y: Float) {
+        if (hitMusic != 0) { when (hitMusic) { 1 -> musicV.playPause(); 2 -> musicV.next(); else -> animMusic(true) }; hitMusic = 0; return }
         if (hitClear) { val keys = cards.items.map { it.key }; for (k in keys) { dismissed.add(k); MediaListener.dismiss(k) }; cards.items = visibleItems(); animExpand(false); return }
         if (hitBtn == 0) { toggleTorch(); return }
         if (hitBtn == 1) { unlock { try { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Throwable) {} }; return }
