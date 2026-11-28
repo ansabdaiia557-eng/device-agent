@@ -127,7 +127,6 @@ class LockHost(private val ctx: Context) : SensorEventListener {
     private var scroll0 = 0f
     private var vt: VelocityTracker? = null
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean { onTouch(ev); return true }
 
     private fun onTouch(ev: MotionEvent) {
         if (unlocking) return
