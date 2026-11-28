@@ -390,7 +390,8 @@ class LockService : android.app.Service() {
         private val autoOff = Runnable { hideShield(0) }
         /** An opaque overlay (his photo and cutout) that covers the screen from the moment it turns on, until the lock activity is up. */
         fun showShield(c: Context) {
-            try {
+            return
+            @Suppress("UNREACHABLE_CODE") try {
                 if (shield != null || !android.provider.Settings.canDrawOverlays(c)) return
                 LockAssets.quickPhoto(c)
                 if (LockAssets.photo == null) return
@@ -415,17 +416,9 @@ class LockService : android.app.Service() {
     private var reg = false
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == Intent.ACTION_SCREEN_ON) {
-                if (!LockSetup.enabled(this@LockService)) return
-                LockService.showShield(this@LockService)
-                LockService.armAutoOff()
-                if (!LockActivity.alive) LockSetup.show(this@LockService, true)
-                return
-            }
             if (i?.action == Intent.ACTION_SCREEN_OFF) {
                 if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
                 LockSetup.log(this@LockService, "screen off, launching")
-                LockService.showShield(this@LockService)
                 Thread { LockAssets.load(this@LockService) }.start()
                 LockSetup.show(this@LockService, true)
             }
@@ -439,7 +432,7 @@ class LockService : android.app.Service() {
             val n = android.app.Notification.Builder(this, "lock").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Lock screen active").setOngoing(true).build()
             startForeground(77, n)
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
-        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
+        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF)); reg = true } catch (e: Throwable) {} }
         running = true
         return START_STICKY
     }
