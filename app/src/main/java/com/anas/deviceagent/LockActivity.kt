@@ -40,32 +40,10 @@ object LockSetup {
         val p = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         fun yn(b: Boolean) = if (b) "✅" else "❌"
         val ov = try { android.provider.Settings.canDrawOverlays(c) } catch (e: Throwable) { false }
-        return "قارئ الإشعارات: ${yn(MediaListener.inst != null)}\nShizuku: ${yn(Sh.granted())}\nالظهور فوق التطبيقات: ${yn(ov)}\nخدمة القفل شغالة: ${yn(LockService.running)}\nالتفعيل: ${yn(p.getBoolean("lock_on", false))}\nآخر إطفاء شاشة: ${p.getString("lock_last", "لسه محصلش")}"
+        return "قارئ الإشعارات: ${yn(MediaListener.inst != null)}\nShizuku: ${yn(Sh.granted())}\nالظهور فوق التطبيقات: ${yn(ov)}\nخدمة القفل شغالة: ${yn(LockService.running)}\nنافذة القفل الدايمة: ${yn(LockService.host != null)}\nالتفعيل: ${yn(p.getBoolean("lock_on", false))}\nآخر إطفاء شاشة: ${p.getString("lock_last", "لسه محصلش")}"
     }
     fun startService(c: Context) {
         try { val i = Intent(c, LockService::class.java); if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Throwable) { log(c, "service start failed: ${e.javaClass.simpleName}") }
-    }
-    private fun viaApp(c: Context): Boolean = try {
-        c.startActivity(Intent(c, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("sleep", true))
-        true
-    } catch (e: Throwable) { log(c, "startActivity failed: ${e.javaClass.simpleName} ${e.message?.take(70)}"); false }
-
-    /** Tries the in-app start first (works with the overlay permission), then Shizuku "am start" as a second path. */
-    fun show(c: Context, viaShizuku: Boolean) {
-        val ov = try { android.provider.Settings.canDrawOverlays(c) } catch (e: Throwable) { false }
-        if (ov && viaApp(c)) { log(c, "launched via app (overlay permission)"); return }
-        if (viaShizuku && Sh.granted()) {
-            Thread {
-                try {
-                    val r = Sh.exec(listOf("am", "start", "-n", "com.anas.deviceagent/.LockActivity", "--ez", "sleep", "true"), 8, 300)
-                    val bad = !r.startsWith("exit=0") || r.contains("Exception") || r.contains("Error:")
-                    if (bad && viaApp(c)) log(c, "shizuku failed, app start sent: " + r.replace("\n", " ").take(60))
-                    else log(c, "shizuku: " + r.replace("\n", " ").take(80))
-                } catch (e: Throwable) { viaApp(c); log(c, "shizuku error ${e.javaClass.simpleName}, app start sent") }
-            }.start()
-            return
-        }
-        if (viaApp(c)) log(c, "launched via app (no overlay, no shizuku)")
     }
     /** Grants everything it can through Shizuku. Returns a short report. */
     fun grant(c: Context): String {
@@ -86,343 +64,38 @@ object LockSetup {
     }
 }
 
-class LockActivity : Activity(), SensorEventListener {
-    companion object { @Volatile var alive = false }
-    private lateinit var stage: FrameLayout
-    private lateinit var clock: LockClockView
-    private lateinit var dateV: LockClockView
-    private lateinit var photoV: LockPhotoView
-    private var entOff = 0f
-    private lateinit var figure: LockFigureView
-    private lateinit var dim: View
-    private lateinit var cards: LockCardsView
-    private val h = Handler(Looper.getMainLooper())
-    private var hidden = false
-    private var torch = false
-    private var unlocking = false
-    private val dismissed = HashSet<String>()
-
-    private val rx = object : BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) {
-            when (i?.action) {
-                Intent.ACTION_SCREEN_ON -> { if (hidden) scheduleEntrance() }
-                Intent.ACTION_SCREEN_OFF -> { setHidden() }
-            }
-        }
-    }
-
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        alive = true
-        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true) } else {
-            @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
-        }
-        window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        LockAssets.quickPhoto(this)
-        window.setBackgroundDrawable(object : android.graphics.drawable.Drawable() {
-            private val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-            override fun draw(c: android.graphics.Canvas) {
-                val b = LockAssets.photo ?: return
-                c.save(); LockDesign.apply(c, bounds.width(), bounds.height()); c.drawBitmap(b, 0f, 0f, p); c.restore()
-            }
-            override fun setAlpha(a: Int) {}
-            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
-            @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
-        })
-        LockAssets.load(this)
-        stage = FrameLayout(this)
-        photoV = LockPhotoView(this); stage.addView(photoV)
-        clock = LockClockView(this).also { stage.addView(it) }
-        dateV = LockClockView(this, true)
-        figure = LockFigureView(this).also { stage.addView(it) }
-        stage.addView(dateV)
-        dim = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
-        stage.addView(dim)
-        cards = LockCardsView(this).also { stage.addView(it) }
-        val root = FrameLayout(this); root.addView(stage, FrameLayout.LayoutParams(-1, -1))
-        setContentView(root)
-        immersive()
-        cards.items = visibleItems()
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_ON).also { it.addAction(Intent.ACTION_SCREEN_OFF) })
-        if (!pm.isInteractive) setHidden() else { setHidden(); scheduleEntrance() }
-        MediaListener.onChange = { h.post { cards.items = visibleItems() } }
-    }
-
-    private fun visibleItems() = NotifState.items.filter { it.key !in dismissed }
-
-    private fun immersive() {
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-    }
-    override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) { immersive(); if (hidden) scheduleEntrance() } }
-    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); setIntent(i); cards.items = visibleItems(); val pm = getSystemService(Context.POWER_SERVICE) as PowerManager; if (pm.isInteractive && hidden) scheduleEntrance() }
-    @Deprecated("no back") override fun onBackPressed() {}
-
-    private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, figure, cards)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
-        cards.expand = 0f; cards.scroll = 0f; applyExpand(0f); unlocking = false
-    }
-
-    private val startRun = Runnable {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (hidden && pm.isInteractive && hasWindowFocus() && stage.isAttachedToWindow) playEntrance()
-    }
-    /** Starts the sequence only when the screen is on AND this window has focus and has been drawn, plus a short settle delay. */
-    private fun scheduleEntrance() {
-        h.removeCallbacks(startRun)
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (!pm.isInteractive || !hasWindowFocus()) return
-        stage.postOnAnimation { h.postDelayed(startRun, 350) }
-    }
-
-    private fun setHidden() {
-        h.removeCallbacks(startRun)
-        hidden = true; resetStage()
-        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
-    }
-
-    private fun layers(on: Boolean) {
-        val t = if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        for (v in listOf<View>(photoV, clock, dateV, figure, cards)) v.setLayerType(t, null)
-    }
-
-    /** iPhone-style sequence: photo, then clock, then date, then the cards rise as one drawer. All on the GPU (alpha and translation only). */
-    private fun playEntrance() {
-        hidden = false; resetStage()
-        val dp = resources.displayMetrics.density
-        val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
-        layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; cards.alpha = 0f
-        LockService.hideShield(120)
-        entOff = 36f * dp; clock.translationY = py + entOff
-        dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
-        val ease = DecelerateInterpolator(2f)
-        clock.animate().alpha(1f).setStartDelay(115).setDuration(375).setInterpolator(ease).start()
-        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 115; duration = 375; interpolator = ease
-            addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
-        dateV.animate().alpha(1f).translationY(0f).setStartDelay(250).setDuration(300).setInterpolator(ease).start()
-        cards.animate().alpha(1f).translationY(0f).setStartDelay(390).setDuration(525).setInterpolator(ease)
-            .withEndAction { layers(false) }.start()
-    }
-
-    // ---- clock parallax ----
-    private var px = 0f; private var py = 0f
-    private var sm: SensorManager? = null
-    override fun onResume() {
-        super.onResume()
-        if (hidden) scheduleEntrance()
-        try { sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager; sm?.registerListener(this, sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI) } catch (e: Throwable) {}
-    }
-    override fun onPause() { super.onPause(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
-    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
-    override fun onSensorChanged(e: SensorEvent) {
-        val dp = resources.displayMetrics.density
-        val tx = (-e.values[0] / 9.8f).coerceIn(-0.6f, 0.6f) * 14f * dp
-        val ty = ((e.values[1] / 9.8f) - 0.75f).coerceIn(-0.5f, 0.5f) * 10f * dp
-        px += (tx - px) * 0.12f; py += (ty - py) * 0.12f
-        if (cards.expand < 0.05f) { clock.translationX = px; clock.translationY = py + entOff }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        alive = false
-        LockService.hideShield(0)
-        try { unregisterReceiver(rx) } catch (e: Throwable) {}
-        if (MediaListener.onChange != null) MediaListener.onChange = null
-    }
-
-    // ---- expand ----
-    private fun applyExpand(e: Float) {
-        cards.expand = e
-        dim.alpha = e * 0.6f
-        val dp = resources.displayMetrics.density
-        clock.pivotX = clock.width / 2f; clock.pivotY = clock.height * 0.15f
-        clock.scaleX = 1f - 0.5f * e; clock.scaleY = clock.scaleX
-        clock.alpha = 1f - 0.2f * e
-        dateV.alpha = 1f - e
-        if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
-    }
-    private fun animExpand(to: Boolean) {
-        val from = cards.expand
-        ValueAnimator.ofFloat(from, if (to) 1f else 0f).apply {
-            duration = 320; interpolator = DecelerateInterpolator(1.6f)
-            addUpdateListener { applyExpand(it.animatedValue as Float) }
-            start()
-        }
-    }
-
-    // ---- touch ----
-    private var downX = 0f; private var downY = 0f
-    private var mode = 0 // 0 undecided, 1 card drag, 2 unlock drag, 3 expand drag, 4 scroll, 5 collapse drag, 9 ignore
-    private var hitCard = -1; private var hitBtn = -1; private var hitClear = false
-    private var scroll0 = 0f
-    private var vt: VelocityTracker? = null
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean { onTouch(ev); return true }
-
-    private fun onTouch(ev: MotionEvent) {
-        if (unlocking) return
-        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = ev.x; downY = ev.y; mode = 0
-                hitCard = cards.cardAt(ev.x, ev.y); hitBtn = cards.buttonAt(ev.x, ev.y); hitClear = cards.clearAllAt(ev.x, ev.y)
-                scroll0 = cards.scroll
-                vt?.recycle(); vt = VelocityTracker.obtain(); vt?.addMovement(ev)
-                stage.animate().cancel()
-            }
-            MotionEvent.ACTION_MOVE -> {
-                vt?.addMovement(ev)
-                val dx = ev.x - downX; val dy = ev.y - downY
-                if (mode == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
-                    val e = cards.expand > 0.5f
-                    mode = if (Math.abs(dx) > Math.abs(dy)) { if (hitCard >= 0 && dx > 0) 1 else 9 }
-                    else if (dy < 0) {
-                        if (e) { if (downY > H * 0.93f) 2 else 4 }
-                        else if (hitCard >= 0 && cards.canExpand()) 3 else 2
-                    } else { if (e && cards.scroll <= 1f) 5 else if (e) 4 else 9 }
-                }
-                when (mode) {
-                    1 -> cards.setDrag(hitCard, dx)
-                    2 -> { val d = Math.max(0f, -dy); val p = (d / (H * 0.7f)).coerceAtMost(1f); stage.translationY = -d; stage.alpha = 1f - p * 0.85f; stage.scaleX = 1f - 0.08f * p; stage.scaleY = stage.scaleX }
-                    3 -> applyExpand((-dy / (H * 0.3f)).coerceIn(0f, 1f))
-                    4 -> cards.scroll = scroll0 - dy / cards.designScale()
-                    5 -> applyExpand((1f - dy / (H * 0.3f)).coerceIn(0f, 1f))
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                vt?.addMovement(ev); vt?.computeCurrentVelocity(1000)
-                val vy = vt?.yVelocity ?: 0f
-                val dx = ev.x - downX; val dy = ev.y - downY
-                val up = ev.actionMasked == MotionEvent.ACTION_UP
-                when (mode) {
-                    0 -> if (up) tap(ev.x, ev.y)
-                    1 -> { val k = hitCard; val key = cards.keyAt(k); val go = dx > ev.x.let { stage.width * 0.3f } || (vt?.xVelocity ?: 0f) > 1400f
-                        cards.release(k, go) { if (key != null) { dismissed.add(key); MediaListener.dismiss(key); cards.items = visibleItems(); if (cards.items.size < 2 && cards.expand > 0.5f) animExpand(false) } } }
-                    2 -> { val d = -dy; if (d > H * 0.22f || vy < -1500f) unlock(null) else {
-                        stage.animate().translationY(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start() } }
-                    3 -> animExpand(cards.expand > 0.4f || vy < -1200f)
-                    5 -> animExpand(!(cards.expand < 0.6f || vy > 1200f))
-                    4 -> fling(vy)
-                }
-                vt?.recycle(); vt = null
-            }
-        }
-    }
-
-    private fun fling(vy: Float) {
-        val dist = vy * 0.25f / cards.designScale()
-        val s0 = cards.scroll
-        ValueAnimator.ofFloat(0f, 1f).apply { duration = 450; interpolator = DecelerateInterpolator(2f)
-            addUpdateListener { cards.scroll = s0 - dist * (it.animatedValue as Float) }; start() }
-    }
-
-    private fun tap(x: Float, y: Float) {
-        if (hitClear) { val keys = cards.items.map { it.key }; for (k in keys) { dismissed.add(k); MediaListener.dismiss(k) }; cards.items = visibleItems(); animExpand(false); return }
-        if (hitBtn == 0) { toggleTorch(); return }
-        if (hitBtn == 1) { unlock { try { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Throwable) {} }; return }
-        if (hitCard >= 0) {
-            val it = cards.itemAt(hitCard) ?: return
-            unlock {
-                try { if (it.pi != null) it.pi.send() else packageManager.getLaunchIntentForPackage(it.pkg)?.let { li -> startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-                catch (e: Throwable) { try { packageManager.getLaunchIntentForPackage(it.pkg)?.let { li -> startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } catch (e2: Throwable) {} }
-            }
-            return
-        }
-        if (cards.expand > 0.5f) animExpand(false)
-    }
-
-    private fun toggleTorch() {
-        try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: return
-            torch = !torch; cm.setTorchMode(id, torch); cards.torchOn = torch
-        } catch (e: Throwable) { torch = false; cards.torchOn = false }
-    }
-
-    /** Slide the whole lock screen up and away, dismiss the system lock, run [after], close. */
-    private fun unlock(after: (() -> Unit)?) {
-        if (unlocking) return
-        unlocking = true
-        val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
-        val fin = Runnable { try { if (torch) { torch = false; toggleTorchOffQuiet() } } catch (e: Throwable) {}; after?.invoke(); closeAll() }
-        stage.animate().translationY(-H * 0.55f).alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(190).setInterpolator(DecelerateInterpolator(1.4f))
-            .setListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: Animator) {
-                    stage.animate().setListener(null)
-                    val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                    if (!km.isKeyguardLocked) { fin.run(); return }
-                    var done = false
-                    km.requestDismissKeyguard(this@LockActivity, object : KeyguardManager.KeyguardDismissCallback() {
-                        override fun onDismissSucceeded() { if (!done) { done = true; fin.run() } }
-                        override fun onDismissCancelled() { if (!done) { done = true; unlocking = false; resetStage() } }
-                        override fun onDismissError() { if (!done) { done = true; unlocking = false; resetStage() } }
-                    })
-                }
-            }).start()
-    }
-    /** Removes every lock window: the cover overlay and this activity, with no leftover frame. */
-    private fun closeAll() {
-        try { stage.visibility = View.INVISIBLE; stage.animate().cancel() } catch (e: Throwable) {}
-        LockService.hideShield(0)
-        try { finishAndRemoveTask() } catch (e: Throwable) { finish() }
-        overridePendingTransition(0, 0)
-        h.postDelayed({ if (!isDestroyed) { try { finishAndRemoveTask() } catch (e: Throwable) {} } }, 500)
-    }
-    override fun onStop() {
-        super.onStop()
-        if (unlocking) { LockService.hideShield(0); try { finishAndRemoveTask() } catch (e: Throwable) {} }
-    }
-    private fun toggleTorchOffQuiet() { try { val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager; for (id in cm.cameraIdList) try { cm.setTorchMode(id, false) } catch (e: Throwable) {} } catch (e: Throwable) {} }
-}
-
-
-/** Keeps the process alive and owns the SCREEN_OFF receiver. */
+/** Owns the persistent lock overlay. Alive and idle while the screen is off; reacts only to SCREEN_OFF and SCREEN_ON. */
 class LockService : android.app.Service() {
     companion object {
         @Volatile var running = false
-        private var shield: View? = null
-        private val mh = Handler(Looper.getMainLooper())
-        private val autoOff = Runnable { hideShield(0) }
-        /** An opaque overlay (his photo and cutout) that covers the screen from the moment it turns on, until the lock activity is up. */
-        fun showShield(c: Context) {
-            return
-            @Suppress("UNREACHABLE_CODE") try {
-                if (shield != null || !android.provider.Settings.canDrawOverlays(c)) return
-                LockAssets.quickPhoto(c)
-                if (LockAssets.photo == null) return
-                val wm = c.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
-                val v = FrameLayout(c.applicationContext).apply { setBackgroundColor(Color.BLACK); addView(LockPhotoView(c.applicationContext)); addView(LockFigureView(c.applicationContext)) }
-                val lp = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    android.graphics.PixelFormat.OPAQUE)
-                if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                wm.addView(v, lp); shield = v
-                mh.removeCallbacks(autoOff)
-            } catch (e: Throwable) { LockSetup.log(c, "shield failed: ${e.javaClass.simpleName}") }
-        }
-        fun armAutoOff() { mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 6000) }
-        fun hideShield(delay: Long) {
-            mh.postDelayed({
-                try { val v = shield; if (v != null) { (v.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeViewImmediate(v) } } catch (e: Throwable) {}
-                shield = null
-            }, delay)
-        }
+        @Volatile var host: LockHost? = null
+        fun lockNow() { host?.lockNow() }
     }
     private var reg = false
+    private var wm: android.view.WindowManager? = null
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == Intent.ACTION_SCREEN_OFF) {
-                if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
-                LockSetup.log(this@LockService, "screen off, launching")
-                Thread { LockAssets.load(this@LockService) }.start()
-                LockSetup.show(this@LockService, true)
+            if (!LockSetup.enabled(this@LockService)) return
+            when (i?.action) {
+                Intent.ACTION_SCREEN_OFF -> { LockSetup.log(this@LockService, "screen off, lock up"); host?.sleep() }
+                Intent.ACTION_SCREEN_ON -> host?.wake()
             }
         }
+    }
+    private fun attach() {
+        if (host != null) return
+        if (!android.provider.Settings.canDrawOverlays(this)) { LockSetup.log(this, "no overlay permission"); return }
+        try {
+            val h = LockHost(applicationContext)
+            val lp = android.view.WindowManager.LayoutParams(-1, -1, android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                android.graphics.PixelFormat.OPAQUE)
+            if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            wm = applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+            wm!!.addView(h.root, lp)
+            host = h
+            LockSetup.log(this, "overlay attached")
+        } catch (e: Throwable) { LockSetup.log(this, "overlay failed: ${e.javaClass.simpleName} ${e.message?.take(60)}") }
     }
     override fun onBind(i: Intent?): android.os.IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
@@ -432,11 +105,21 @@ class LockService : android.app.Service() {
             val n = android.app.Notification.Builder(this, "lock").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Lock screen active").setOngoing(true).build()
             startForeground(77, n)
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
-        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF)); reg = true } catch (e: Throwable) {} }
+        attach()
+        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
+        if (Sh.granted()) Thread { try { LockSetup.log(this, "keyguard off: " + Sh.exec(listOf("locksettings", "set-disabled", "true"), 5, 100).replace("\n", " ").take(60)) } catch (e: Throwable) {} }.start()
         running = true
         return START_STICKY
     }
-    override fun onDestroy() { running = false; if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }
+    override fun onDestroy() {
+        running = false
+        if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}
+        try { host?.let { wm?.removeViewImmediate(it.root) } } catch (e: Throwable) {}
+        host = null
+        MediaListener.onChange = null
+        if (Sh.granted()) Thread { try { Sh.exec(listOf("locksettings", "set-disabled", "false"), 5, 100) } catch (e: Throwable) {} }.start()
+        super.onDestroy()
+    }
 }
 
 class LockBoot : BroadcastReceiver() {

@@ -276,7 +276,7 @@ class MainActivity : Activity() {
                     }.start()
                 }
             })
-            addView(Button(this@MainActivity).apply { text = "جرّب شاشة القفل دلوقتي"; setOnClickListener { startActivity(Intent(this@MainActivity, LockActivity::class.java)) } })
+            addView(Button(this@MainActivity).apply { text = "جرّب شاشة القفل دلوقتي"; setOnClickListener { LockService.lockNow(); lockStatus.text = LockSetup.status(this@MainActivity) } })
             addView(Button(this@MainActivity).apply { text = "مشهد: الزجاج السائل الأسود 🖤"; setOnClickListener { pickLive(LiquidWallpaper::class.java) } })
             addView(Button(this@MainActivity).apply {
                 text = "تفعيل الاستيريو الحقيقي للسائل (إذن تسجيل الصوت الداخلي)"
