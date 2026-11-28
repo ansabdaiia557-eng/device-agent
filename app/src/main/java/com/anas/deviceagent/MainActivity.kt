@@ -233,13 +233,9 @@ class MainActivity : Activity() {
             setOnClickListener {
                 prefs.edit().putString("wp_scene", v).apply()
                 val cur = try { WallpaperManager.getInstance(this@MainActivity).wallpaperInfo?.serviceInfo?.name } catch (e: Exception) { null }
-                if (cur != null && (cur.endsWith("RingWallpaper") || cur.endsWith("LiquidWallpaper"))) pickLive(MusicWallpaper::class.java)
+                if (cur != null && (cur.endsWith("LiquidWallpaper"))) pickLive(MusicWallpaper::class.java)
                 else Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show()
             }
-        }
-        val ringBtn = Button(this).apply {
-            text = "مشهد: الحلقة الزجاجية"
-            setOnClickListener { pickLive(RingWallpaper::class.java) }
         }
         val lockStatus = TextView(this).apply { textSize = 13f; text = LockSetup.status(this@MainActivity) }
         val lockCb = android.widget.CheckBox(this).apply {
@@ -256,7 +252,6 @@ class MainActivity : Activity() {
                 addView(sceneBtn("مشهد: القمر 🌙", "moon"), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(sceneBtn("مشهد: الأكواد", "code"), LinearLayout.LayoutParams(0, -2, 1f))
             })
-            addView(ringBtn)
             addView(lockStatus)
             addView(Button(this@MainActivity).apply { text = "تحديث الحالة"; setOnClickListener { lockStatus.text = LockSetup.status(this@MainActivity) } })
             addView(lockCb)

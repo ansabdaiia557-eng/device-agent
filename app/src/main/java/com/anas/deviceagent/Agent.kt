@@ -202,12 +202,6 @@ Rules: Never enter passwords or payment details, never send money or messages un
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             return try { ctx.startActivity(intent); "ok: opened the wallpaper picker for black liquid glass. Tell the user to tap set wallpaper." } catch (e: Exception) { "ok: could not open the picker from here. Tell the user to tap the black liquid scene button in the Wallpaper tab." }
         }
-        if (sc.contains("ring") || sc.contains("حلق") || sc.contains("زجاج") || sc.contains("glass")) {
-            val intent = android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-                .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, android.content.ComponentName(ctx, RingWallpaper::class.java))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            return try { ctx.startActivity(intent); "ok: opened the wallpaper picker for the glass ring. Tell the user to tap set wallpaper; if it does not appear, tap the glass ring scene button in the Wallpaper tab." } catch (e: Exception) { "ok: could not open the picker from here. Tell the user to tap the glass ring scene button in the Wallpaper tab." }
-        }
         val v = if (sc.contains("moon") || sc.contains("قمر")) "moon" else if (sc.contains("code") || sc.contains("كود") || sc.contains("اكواد") || sc.contains("أكواد") || sc.contains("hacker") || sc.contains("terminal")) "code" else if (sc == "image" || sc.contains("صور")) "image" else return "error: scene must be moon or image"
         ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putString("wp_scene", v).apply()
         return "ok: wallpaper scene = $v. Lock and unlock the screen to see it. If the music wallpaper is not active yet, tell the user to activate it once from the Wallpaper tab."

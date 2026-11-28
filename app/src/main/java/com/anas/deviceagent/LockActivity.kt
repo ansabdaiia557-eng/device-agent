@@ -168,7 +168,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; photoV.alpha = 0f; figure.alpha = 0f
+        cards.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
@@ -182,17 +182,16 @@ class LockActivity : Activity(), SensorEventListener {
         val dp = resources.displayMetrics.density
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         layers(true)
-        photoV.alpha = 0f; figure.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; cards.alpha = 0f
+        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; cards.alpha = 0f
+        LockService.hideShield(120)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
         val ease = DecelerateInterpolator(2f)
-        photoV.animate().alpha(1f).setDuration(260).setInterpolator(ease).start()
-        figure.animate().alpha(1f).setDuration(260).setInterpolator(ease).start()
-        clock.animate().alpha(1f).setStartDelay(200).setDuration(480).setInterpolator(ease).start()
-        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 200; duration = 480; interpolator = ease
+        clock.animate().alpha(1f).setStartDelay(115).setDuration(375).setInterpolator(ease).start()
+        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 115; duration = 375; interpolator = ease
             addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
-        dateV.animate().alpha(1f).translationY(0f).setStartDelay(440).setDuration(380).setInterpolator(ease).start()
-        cards.animate().alpha(1f).translationY(0f).setStartDelay(680).setDuration(660).setInterpolator(ease)
+        dateV.animate().alpha(1f).translationY(0f).setStartDelay(250).setDuration(300).setInterpolator(ease).start()
+        cards.animate().alpha(1f).translationY(0f).setStartDelay(390).setDuration(525).setInterpolator(ease)
             .withEndAction { layers(false) }.start()
     }
 
@@ -335,8 +334,8 @@ class LockActivity : Activity(), SensorEventListener {
         if (unlocking) return
         unlocking = true
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
-        val fin = Runnable { try { if (torch) { torch = false; toggleTorchOffQuiet() } } catch (e: Throwable) {}; after?.invoke(); finish(); overridePendingTransition(0, 0) }
-        stage.animate().translationY(-H * 0.55f).alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(260).setInterpolator(DecelerateInterpolator(1.4f))
+        val fin = Runnable { try { if (torch) { torch = false; toggleTorchOffQuiet() } } catch (e: Throwable) {}; after?.invoke(); finish(); overridePendingTransition(0, android.R.anim.fade_out) }
+        stage.animate().translationY(-H * 0.55f).alpha(0.45f).scaleX(0.9f).scaleY(0.9f).setDuration(190).setInterpolator(DecelerateInterpolator(1.4f))
             .setListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     stage.animate().setListener(null)
@@ -357,13 +356,39 @@ class LockActivity : Activity(), SensorEventListener {
 
 /** Keeps the process alive and owns the SCREEN_OFF receiver. */
 class LockService : android.app.Service() {
-    companion object { @Volatile var running = false }
+    companion object {
+        @Volatile var running = false
+        private var shield: View? = null
+        private val mh = Handler(Looper.getMainLooper())
+        private val autoOff = Runnable { hideShield(0) }
+        /** An opaque overlay (his photo and cutout) that covers the screen from the moment it turns on, until the lock activity is up. */
+        fun showShield(c: Context) {
+            try {
+                if (shield != null || LockAssets.photo == null || !android.provider.Settings.canDrawOverlays(c)) return
+                val wm = c.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                val v = FrameLayout(c.applicationContext).apply { setBackgroundColor(Color.BLACK); addView(LockPhotoView(c.applicationContext)); addView(LockFigureView(c.applicationContext)) }
+                val lp = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    android.graphics.PixelFormat.OPAQUE)
+                if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                wm.addView(v, lp); shield = v
+                mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 5000)
+            } catch (e: Throwable) { LockSetup.log(c, "shield failed: ${e.javaClass.simpleName}") }
+        }
+        fun hideShield(delay: Long) {
+            mh.postDelayed({
+                try { val v = shield; if (v != null) { (v.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeViewImmediate(v) } } catch (e: Throwable) {}
+                shield = null
+            }, delay)
+        }
+    }
     private var reg = false
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             if (i?.action == Intent.ACTION_SCREEN_OFF) {
                 if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
                 LockSetup.log(this@LockService, "screen off, launching")
+                LockService.showShield(this@LockService)
                 Thread { LockAssets.load(this@LockService) }.start()
                 LockSetup.show(this@LockService, true)
             }
