@@ -278,6 +278,22 @@ class MainActivity : Activity() {
             islandBar("الحجم %", "island_sc", 70, 150, 100)
             islandBar("إزاحة أفقية (px)", "island_dx", -80, 80, 0)
             islandBar("إزاحة رأسية (px)", "island_dy", -80, 80, 0)
+            fun headsUp(v: Int) {
+                Thread {
+                    val r = try {
+                        if (!Sh.granted()) "Shizuku مش متوصل"
+                        else {
+                            val put = Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", v.toString()), 8, 200)
+                            val get = Sh.exec(listOf("settings", "get", "global", "heads_up_notifications_enabled"), 8, 100)
+                            val now = get.lines().drop(1).joinToString("").trim()
+                            (if (now == v.toString()) "اتسجل ✅ القيمة دلوقتي $now" else "الأمر اتنفذ بس القيمة $now ❌") + "\n" + put.take(120)
+                        }
+                    } catch (e: Throwable) { "فشل: ${e.javaClass.simpleName} ${e.message?.take(80)}" }
+                    runOnUiThread { Toast.makeText(this@MainActivity, r, Toast.LENGTH_LONG).show() }
+                }.start()
+            }
+            addView(Button(this@MainActivity).apply { text = "إلغاء الإشعارات العائمة (النظام)"; setOnClickListener { headsUp(0) } })
+            addView(Button(this@MainActivity).apply { text = "رجّع الإشعارات العائمة"; setOnClickListener { headsUp(1) } })
             addView(Button(this@MainActivity).apply { text = "جرّب الجزيرة"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else i.demo() } })
             addView(Button(this@MainActivity).apply {
                 text = "تفعيل شاشة القفل الجديدة (يمنح كل الأذونات)"

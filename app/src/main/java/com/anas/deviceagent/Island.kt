@@ -54,6 +54,8 @@ class IslandItem(val sbn: StatusBarNotification?, val kind: Int, val title: Stri
     val n: Notification? get() = sbn?.notification
 }
 
+class IslandState(val title: String, val sub: String, val value: String?, val color: Int, val icon: Int)
+
 /** Small vector-style icons drawn by hand (no assets, no fonts). */
 class IslandIcon(c: Context, var kind: Int, var col: Int = Color.WHITE) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -75,6 +77,11 @@ class IslandIcon(c: Context, var kind: Int, var col: Int = Color.WHITE) : View(c
             }
             6 -> { tri(cv, w * .2f, h * .12f, w * .2f, h * .88f, w * .9f, h * .5f) }
             7 -> { val pa = Path(); pa.moveTo(w * .58f, 0f); pa.lineTo(w * .15f, h * .56f); pa.lineTo(w * .46f, h * .56f); pa.lineTo(w * .38f, h); pa.lineTo(w * .85f, h * .4f); pa.lineTo(w * .54f, h * .4f); pa.close(); cv.drawPath(pa, p) }
+            9 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .1f; cv.drawRoundRect(w * .1f, h * .25f, w * .82f, h * .75f, w * .12f, w * .12f, p); p.style = Paint.Style.FILL; cv.drawRoundRect(w * .84f, h * .42f, w * .94f, h * .58f, 3f, 3f, p); cv.drawRoundRect(w * .2f, h * .35f, w * .55f, h * .65f, w * .05f, w * .05f, p) }
+            10 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .1f; p.strokeCap = Paint.Cap.ROUND; cv.drawArc(w * .15f, h * .1f, w * .85f, h * .85f, 180f, 180f, false, p); p.style = Paint.Style.FILL; cv.drawRoundRect(w * .1f, h * .5f, w * .3f, h * .88f, w * .08f, w * .08f, p); cv.drawRoundRect(w * .7f, h * .5f, w * .9f, h * .88f, w * .08f, w * .08f, p) }
+            11 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .1f; p.strokeCap = Paint.Cap.ROUND; val b = Path(); b.moveTo(w * .22f, h * .72f); b.lineTo(w * .78f, h * .72f); b.lineTo(w * .7f, h * .6f); b.lineTo(w * .7f, h * .42f); b.quadTo(w * .5f, h * .08f, w * .3f, h * .42f); b.lineTo(w * .3f, h * .6f); b.close(); cv.drawPath(b, p); cv.drawLine(w * .12f, h * .12f, w * .88f, h * .92f, p) }
+            12 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .1f; p.strokeCap = Paint.Cap.ROUND; cv.drawRoundRect(w * .3f, h * .15f, w * .7f, h * .85f, w * .1f, w * .1f, p); cv.drawLine(w * .12f, h * .3f, w * .12f, h * .7f, p); cv.drawLine(w * .88f, h * .3f, w * .88f, h * .7f, p) }
+            13 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .13f; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND; val c = Path(); c.moveTo(w * .22f, h * .52f); c.lineTo(w * .42f, h * .72f); c.lineTo(w * .8f, h * .3f); cv.drawPath(c, p) }
             8 -> { p.style = Paint.Style.STROKE; p.strokeWidth = w * .12f; p.strokeCap = Paint.Cap.ROUND; cv.drawCircle(w * .5f, h * .56f, w * .34f, p); cv.drawLine(w * .5f, h * .56f, w * .5f, h * .36f, p); cv.drawLine(w * .4f, h * .1f, w * .6f, h * .1f, p) }
         }
     }
@@ -145,8 +152,11 @@ class IslandHost(private val svc: MediaListener) {
     private var callItem: IslandItem? = null
     private var timerItem: IslandItem? = null
     private var dotItem: IslandItem? = null
-    private var chargeUntil = 0L
-    private var chargePct = 0
+    private var stateItem: IslandState? = null
+    private var armedAt = 0L
+    private var lastRinger = -1
+    private var lastStateAt = 0L
+    private var audioCb: android.media.AudioDeviceCallback? = null
     private var music: MediaController? = null
     private var callStart = 0L
     private val lastText = HashMap<String, String>()
@@ -168,18 +178,45 @@ class IslandHost(private val svc: MediaListener) {
     private var playIc: IslandIcon? = null
     private var replyEt: EditText? = null
 
+    private fun batteryPct(): Int {
+        val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val l = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1; val sc = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        return if (l >= 0 && sc > 0) l * 100 / sc else 0
+    }
+
+    private val green = Color.rgb(60, 220, 130)
+    private val amber = Color.rgb(255, 170, 50)
+    private val redC = Color.rgb(235, 70, 60)
+
+    private fun showState(st: IslandState) {
+        if (!canShow()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStateAt < 1500) return
+        if (mode == 3 || mode == 2) return                 // a card or a banner is already on screen
+        lastStateAt = now
+        stateItem = st; mode = 4; render()
+        h.removeCallbacks(stateFold); h.postDelayed(stateFold, 3400)
+    }
+    private val stateFold = Runnable { if (mode == 4) { mode = 1; render() } }
+
     private val screenRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             when (i?.action) {
                 Intent.ACTION_SCREEN_OFF -> { cancelAnim(); removeNow(); mode = 0 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> h.postDelayed({ if (mode == 0 && compactKind() != 0) { mode = 1 }; render() }, 400)
-                Intent.ACTION_POWER_CONNECTED -> {
-                    val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                    val l = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1; val sc = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-                    chargePct = if (l >= 0) l * 100 / sc else 0
-                    chargeUntil = SystemClock.elapsedRealtime() + 3200
-                    if (mode == 0 || mode == 1) { mode = 1; render() }
-                    h.postDelayed({ if (mode == 1) render() }, 3300)
+                Intent.ACTION_POWER_CONNECTED -> showState(IslandState("الشحن شغال", "الشاحن متوصل", batteryPct().toString() + "%", green, 7))
+                Intent.ACTION_POWER_DISCONNECTED -> showState(IslandState("الشاحن اتفصل", "البطارية", batteryPct().toString() + "%", amber, 9))
+                Intent.ACTION_BATTERY_LOW -> showState(IslandState("البطارية ضعيفة", "وصّل الشاحن", batteryPct().toString() + "%", redC, 9))
+                android.media.AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                    if (SystemClock.elapsedRealtime() - armedAt < 2000) { lastRinger = (ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).ringerMode; return }
+                    val m = (ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).ringerMode
+                    if (m == lastRinger) return
+                    lastRinger = m
+                    when (m) {
+                        android.media.AudioManager.RINGER_MODE_SILENT -> showState(IslandState("صامت", "الرنين مقفول", null, amber, 11))
+                        android.media.AudioManager.RINGER_MODE_VIBRATE -> showState(IslandState("اهتزاز", "الرنين بالاهتزاز", null, amber, 12))
+                        else -> showState(IslandState("الرنين شغال", "الصوت مفتوح", null, green, 11))
+                    }
                 }
             }
         }
@@ -188,8 +225,22 @@ class IslandHost(private val svc: MediaListener) {
 
     fun start() {
         try {
-            val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_POWER_CONNECTED) }
+            val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_BATTERY_LOW); addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION) }
             ctx.registerReceiver(screenRx, f)
+        } catch (e: Throwable) {}
+        armedAt = SystemClock.elapsedRealtime()
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            lastRinger = am.ringerMode
+            val cb = object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<android.media.AudioDeviceInfo>?) {
+                    if (SystemClock.elapsedRealtime() - armedAt < 2500) return
+                    val d = added?.firstOrNull { it.isSink && (it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET || (Build.VERSION.SDK_INT >= 31 && it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)) } ?: return
+                    val nm = d.productName?.toString().orEmpty().ifBlank { "سماعة" }
+                    showState(IslandState("اتوصلت", nm, null, Color.rgb(80, 150, 255), 10))
+                }
+            }
+            am.registerAudioDeviceCallback(cb, h); audioCb = cb
         } catch (e: Throwable) {}
         try {
             val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
@@ -210,6 +261,7 @@ class IslandHost(private val svc: MediaListener) {
     fun stop() {
         cancelAnim(); removeNow(); mode = 0
         try { ctx.unregisterReceiver(screenRx) } catch (e: Throwable) {}
+        try { audioCb?.let { (ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(it) } } catch (e: Throwable) {}
         try { (ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager).removeOnActiveSessionsChangedListener(sessCb) } catch (e: Throwable) {}
         for ((c, cb) in ctrlCb) try { c.unregisterCallback(cb) } catch (e: Throwable) {}
         ctrlCb.clear()
@@ -270,7 +322,7 @@ class IslandHost(private val svc: MediaListener) {
                 if (callItem?.kind == 1) return
                 if (mode == 3) { if (cardKind == 0 && subject?.key == it.key) { subject = it; render() }; return }
                 subject = it; mode = 2; render()
-                h.removeCallbacks(foldRun); h.postDelayed(foldRun, 5200)
+                h.removeCallbacks(foldRun); h.postDelayed(foldRun, if (replyAction(it.n) != null) 8000 else 5500)
             }
         }
     }
@@ -285,7 +337,7 @@ class IslandHost(private val svc: MediaListener) {
         if (mode != 0) render()
     }
 
-    private val foldRun = Runnable { if (mode == 2 && subject?.kind != 1) { mode = 1; render() } }
+    private val foldRun = Runnable { if (mode == 2 && subject?.kind != 1 && !focusable) { mode = 1; render() } }
 
     private fun startOf(it: IslandItem): Long {
         val n = it.n ?: return SystemClock.elapsedRealtime()
@@ -392,7 +444,6 @@ class IslandHost(private val svc: MediaListener) {
     private fun compactKind(): Int {
         if (callItem != null) return 1
         if (timerItem != null) return 2
-        if (chargeUntil > SystemClock.elapsedRealtime()) return 3
         if (musicPlaying()) return 4
         if (dotItem != null) return 5
         return 0
@@ -441,7 +492,6 @@ class IslandHost(private val svc: MediaListener) {
         when (kind) {
             1 -> extra = hh * 0.95f * k + textW(callText(), ts, true) * k
             2 -> extra = hh * 0.95f * k + textW(timerText(), ts, true) * k
-            3 -> extra = hh * 0.95f * k + textW("$chargePct%", ts, true) * k
             4 -> extra = hh * 0.95f * k
             5 -> extra = hh * 0.7f * k
         }
@@ -458,7 +508,6 @@ class IslandHost(private val svc: MediaListener) {
         when (kind) {
             1 -> { add(IslandIcon(ctx, 4, Color.rgb(60, 220, 110)), ic, ic, rowL); val t = label(callText(), 0); timeTv = t; f.addView(t, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = rowL + ic + (hh * 0.18f).toInt(); gravity = Gravity.CENTER_VERTICAL or Gravity.START }) }
             2 -> { add(IslandIcon(ctx, 8, Color.rgb(255, 190, 70)), ic, ic, rowL); val t = label(timerText(), 0); timeTv = t; f.addView(t, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = rowL + ic + (hh * 0.18f).toInt(); gravity = Gravity.CENTER_VERTICAL or Gravity.START }) }
-            3 -> { add(IslandIcon(ctx, 7, Color.rgb(60, 220, 110)), (ic * 0.7f).toInt(), ic, rowL); f.addView(label("$chargePct%", 0), FrameLayout.LayoutParams(-2, -2).apply { leftMargin = rowL + (ic * 0.7f).toInt() + (hh * 0.18f).toInt(); gravity = Gravity.CENTER_VERTICAL or Gravity.START }) }
             4 -> { val e = IslandEq(ctx); add(e, (ic * 0.95f).toInt(), (ic * 0.9f).toInt(), rowL) }
             5 -> { val d = dotItem; val c = d?.color ?: Color.rgb(37, 211, 102); val v = View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) } }; add(v, (hh * 0.4f * k).toInt(), (hh * 0.4f * k).toInt(), (rowL + hh * 0.1f).toInt()) }
         }
@@ -466,18 +515,22 @@ class IslandHost(private val svc: MediaListener) {
     }
 
     // -------------------------------------------------------------- banner/card
-    private fun bannerRect(kind: Int): RectF {
+    private fun notifH(it: IslandItem?): Float = if (replyAction(it?.n) != null) 358f else 272f
+    private fun bannerRect(it: IslandItem): RectF {
         val ho = hole(); val top = ho.bottom + ho.height() * 0.34f * sc() + 12f * s
-        val hgt = (if (kind == 1) 176f else 150f) * s
+        val hgt = (if (it.kind == 1) 176f else notifH(it)) * s
         return RectF(20f * s, top, 1060f * s, top + hgt)
     }
-
+    private fun stateRect(): RectF {
+        val ho = hole(); val top = ho.bottom + ho.height() * 0.34f * sc() + 12f * s
+        return RectF(90f * s, top, 990f * s, top + 150f * s)
+    }
     private fun cardRect(): RectF {
         val ho = hole(); val top = ho.bottom + ho.height() * 0.34f * sc() + 12f * s
         val hgt = when (cardKind) {
             1 -> 380f
             2 -> 270f
-            else -> if (replyAction(subject?.n) != null) 440f else 365f
+            else -> notifH(subject) + 40f
         } * s
         return RectF(20f * s, top, 1060f * s, top + hgt)
     }
@@ -492,14 +545,14 @@ class IslandHost(private val svc: MediaListener) {
     private fun circle(c: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
     private fun roundBg(c: Int, r: Float) = GradientDrawable().apply { cornerRadius = r * s; setColor(c) }
 
-    private fun avatar(it: IslandItem, size: Float): FrameLayout {
+    private fun avatar(it: IslandItem, size: Float, square: Boolean = false): FrameLayout {
         val f = FrameLayout(ctx)
         val d = it.big
         if (d != null) {
-            val iv = ImageView(ctx).apply { setImageDrawable(d); scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) } } }
+            val iv = ImageView(ctx).apply { setImageDrawable(d); scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { if (square) o.setRoundRect(0, 0, v.width, v.height, v.width * 0.29f) else o.setOval(0, 0, v.width, v.height) } } }
             f.addView(iv, FrameLayout.LayoutParams((size * s).toInt(), (size * s).toInt()))
         } else {
-            val tv = T(it.title.trim().take(1).uppercase().ifBlank { "•" }, size * 0.46f, true, Color.WHITE).apply { background = circle(it.color); gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_GRAVITY }
+            val tv = T(it.title.trim().take(1).uppercase().ifBlank { "•" }, size * 0.46f, true, Color.WHITE).apply { background = if (square) roundBg(it.color, size * 0.29f) else circle(it.color); gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_GRAVITY }
             f.addView(tv, FrameLayout.LayoutParams((size * s).toInt(), (size * s).toInt()))
             if (it.badge != null) {
                 val bs = size * 0.42f
@@ -528,6 +581,7 @@ class IslandHost(private val svc: MediaListener) {
     }
 
     private fun bannerContent(it: IslandItem): View {
+        if (it.kind == 0) return notifCard(it, false)
         val f = FrameLayout(ctx)
         f.addView(avatar(it, 92f), P(30f, if (it.kind == 1) 42f else 29f, 92f, 92f))
         val rightRes = if (it.kind == 1) 230f else 130f
@@ -543,35 +597,51 @@ class IslandHost(private val svc: MediaListener) {
         return f
     }
 
-    private fun notifCard(it: IslandItem): View {
+    private fun notifCard(it: IslandItem, diag: Boolean): View {
         val f = FrameLayout(ctx)
-        f.addView(avatar(it, 92f), P(30f, 28f, 92f, 92f))
-        f.addView(T(it.title, 37f, true, Color.WHITE), P(146f, 30f, 520f, 52f))
-        f.addView(T(it.appName, 26f, false, Color.rgb(140, 140, 145)), P(146f, 82f, 520f, 36f))
-        f.addView(T(it.text, 31f, false, Color.rgb(225, 225, 230), 3), P(36f, 136f, 970f, 140f))
+        f.addView(avatar(it, 106f, true), P(28f, 28f, 106f, 106f))
+        f.addView(T(it.title, 40f, true, Color.WHITE), P(156f, 26f, 560f, 52f))
+        f.addView(T(it.appName + " · الآن", 24f, false, Color.rgb(150, 150, 155)).apply { gravity = Gravity.END; textAlignment = View.TEXT_ALIGNMENT_GRAVITY }, P(700f, 34f, 312f, 36f))
+        f.addView(T(it.text.ifBlank { it.appName }, 32f, false, Color.rgb(222, 222, 228), if (diag) 3 else 2), P(156f, 80f, 856f, if (diag) 96f else 84f))
         val ra = replyAction(it.n)
-        var y = 296f
+        var y = 176f
         if (ra != null) {
             val et = EditText(ctx).apply {
-                hint = "رد..."; setHintTextColor(Color.rgb(120, 120, 125)); setTextColor(Color.WHITE); typeface = cairoM
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 30f * s); background = roundBg(Color.rgb(36, 36, 40), 34f)
-                setPadding((28f * s).toInt(), 0, (28f * s).toInt(), 0); setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                hint = "اكتب رد..."; setHintTextColor(Color.rgb(135, 135, 140)); setTextColor(Color.WHITE); typeface = cairoM
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 30f * s); background = roundBg(Color.rgb(34, 34, 38), 33f)
+                setPadding((30f * s).toInt(), 0, (86f * s).toInt(), 0); setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
                 textDirection = View.TEXT_DIRECTION_FIRST_STRONG; textAlignment = View.TEXT_ALIGNMENT_TEXT_START
                 setOnTouchListener { v, e -> if (e.action == MotionEvent.ACTION_DOWN) makeFocusable(v as EditText); false }
                 setOnEditorActionListener { v, _, _ -> doReply(it, v.text.toString()); true }
             }
             replyEt = et
-            f.addView(et, P(30f, y, 850f, 68f))
-            roundIcon(f, 6, 900f, y, 68f, Color.rgb(50, 200, 100)) { doReply(it, et.text.toString()) }
-            y += 86f
+            f.addView(et, P(28f, y, 984f, 66f))
+            roundIcon(f, 6, 950f, y + 5f, 56f, Color.rgb(50, 200, 100)) { doReply(it, et.text.toString()) }
+            y += 88f
         }
         val hasMark = markAction(it.n) != null
         val n = if (hasMark) 3 else 2
-        val bw = (980f - (n - 1) * 16f) / n
-        var x = 30f
-        if (hasMark) { btn(f, "تحديد كمقروء", x, y, bw, 62f, Color.rgb(36, 36, 40), Color.WHITE) { doMark(it) }; x += bw + 16f }
-        btn(f, "فتح", x, y, bw, 62f, Color.rgb(36, 36, 40), Color.WHITE) { doOpen(it) }; x += bw + 16f
-        btn(f, "مسح", x, y, bw, 62f, Color.rgb(36, 36, 40), Color.rgb(255, 110, 110)) { doDismiss(it) }
+        val bw = (984f - (n - 1) * 16f) / n
+        var x = 28f
+        if (hasMark) { btn(f, "تحديد كمقروء", x, y, bw, 62f, Color.rgb(34, 34, 38), Color.WHITE) { doMark(it) }; x += bw + 16f }
+        btn(f, "فتح", x, y, bw, 62f, Color.rgb(34, 34, 38), Color.WHITE) { doOpen(it) }; x += bw + 16f
+        btn(f, "مسح", x, y, bw, 62f, Color.rgb(34, 34, 38), Color.rgb(255, 110, 110)) { doDismiss(it) }
+        if (diag && ra == null) {
+            val acts = it.n?.actions?.joinToString(", ") { a -> a.title?.toString().orEmpty() + (if (a.remoteInputs?.isNotEmpty() == true) "(input)" else "") }.orEmpty()
+            f.addView(T("مفيش رد سريع في إشعار التطبيق ده. الأزرار: " + acts.ifBlank { "لا شيء" }, 22f, false, Color.rgb(120, 120, 125), 2), P(28f, y + 70f, 984f, 60f))
+        }
+        return f
+    }
+
+    private fun stateContent(st: IslandState): View {
+        val f = FrameLayout(ctx)
+        val ring = FrameLayout(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(18, 18, 20)); setStroke((5 * s).toInt(), st.color) } }
+        ring.addView(IslandIcon(ctx, st.icon, st.color), FrameLayout.LayoutParams((50 * s).toInt(), (50 * s).toInt(), Gravity.CENTER))
+        f.addView(ring, P(28f, 26f, 98f, 98f))
+        f.addView(T(st.title, 42f, true, Color.WHITE), P(150f, 24f, 480f, 58f))
+        f.addView(T(st.sub, 30f, false, Color.rgb(200, 200, 205)), P(150f, 82f, 480f, 44f))
+        if (st.value != null) f.addView(T(st.value, 46f, true, st.color).apply { gravity = Gravity.END; textAlignment = View.TEXT_ALIGNMENT_GRAVITY }, P(600f, 38f, 270f, 72f))
+        else { val c = FrameLayout(ctx).apply { background = circle(st.color) }; c.addView(IslandIcon(ctx, 13, Color.BLACK), FrameLayout.LayoutParams((36 * s).toInt(), (36 * s).toInt(), Gravity.CENTER)); f.addView(c, P(796f, 40f, 70f, 70f)) }
         return f
     }
 
@@ -624,22 +694,26 @@ class IslandHost(private val svc: MediaListener) {
                 val k = compactKind()
                 if (k == 0) { mode = 0; shrinkAway(); return }
                 val r = compactRect(k)
-                present(r, r.height() / 2, compactContent(k, r), 330, OvershootInterpolator(1.4f), false)
+                present(r, r.height() / 2, compactContent(k, r), 330, OvershootInterpolator(1.4f), false, 0)
                 if (k == 1 || k == 2) scheduleTick()
             }
             2 -> {
                 val it = subject ?: run { mode = 1; render(); return }
-                val r = bannerRect(it.kind)
-                present(r, 56f * s, bannerContent(it), 340, OvershootInterpolator(1.1f), false)
+                val r = bannerRect(it)
+                present(r, 56f * s, bannerContent(it), 340, OvershootInterpolator(1.1f), false, 0x26FFFFFF)
+            }
+            4 -> {
+                val st = stateItem ?: run { mode = 1; render(); return }
+                present(stateRect(), 75f * s, stateContent(st), 340, OvershootInterpolator(1.2f), false, st.color and 0x00FFFFFF or (0xCC shl 24))
             }
             3 -> {
                 val r = cardRect()
                 val v: View = when (cardKind) {
                     1 -> { val c = music; if (c == null) { mode = 1; render(); return } else musicCard(c) }
                     2 -> { val it = callItem ?: run { mode = 1; render(); return }; callCard(it) }
-                    else -> { val it = subject ?: run { mode = 1; render(); return }; notifCard(it) }
+                    else -> { val it = subject ?: run { mode = 1; render(); return }; notifCard(it, true) }
                 }
-                present(r, 60f * s, v, 360, OvershootInterpolator(1.0f), true)
+                present(r, 60f * s, v, 360, OvershootInterpolator(1.0f), true, 0x26FFFFFF)
                 scheduleTick()
             }
             else -> { shrinkAway() }
@@ -700,7 +774,7 @@ class IslandHost(private val svc: MediaListener) {
     private fun buildRoot() {
         val rt = object : FrameLayout(ctx) {
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-                if (e.action == MotionEvent.ACTION_OUTSIDE) { if (mode == 3 && !this@IslandHost.focusable) { h.post { closeToCompact() } }; return false }
+                if (e.action == MotionEvent.ACTION_OUTSIDE) { if ((mode == 3 || (mode == 2 && subject?.kind == 0)) && !this@IslandHost.focusable) { h.post { closeToCompact() } }; return false }
                 return super.dispatchTouchEvent(e)
             }
         }
@@ -723,8 +797,9 @@ class IslandHost(private val svc: MediaListener) {
         bx.invalidateOutline()
     }
 
-    private fun present(t: RectF, r: Float, content: View, dur: Long, interp: Interpolator, canFocus: Boolean) {
+    private fun present(t: RectF, r: Float, content: View, dur: Long, interp: Interpolator, canFocus: Boolean, stroke: Int) {
         cancelAnim()
+        bg.setStroke(if (stroke == 0) 0 else Math.max(2, (2.5f * s).toInt()), stroke)
         val first = root == null || !attached
         val from = RectF(cur); var fromR = curR
         if (first) {
@@ -791,6 +866,7 @@ class IslandHost(private val svc: MediaListener) {
 
     private fun makeFocusable(et: EditText) {
         val p = lp ?: return
+        h.removeCallbacks(foldRun)
         if (!focusable) { p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv(); focusable = true; try { wm.updateViewLayout(root, p) } catch (e: Throwable) {} }
         h.postDelayed({ et.requestFocus(); try { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(et, InputMethodManager.SHOW_IMPLICIT) } catch (e: Throwable) {} }, 80)
     }
@@ -822,6 +898,7 @@ class IslandHost(private val svc: MediaListener) {
 
     private fun onTap() {
         when (mode) {
+            4 -> { mode = 1; render() }
             1 -> when (compactKind()) {
                 1 -> if (callItem?.kind == 1) { subject = callItem; mode = 2; render() } else doOpen(callItem)
                 2 -> doOpen(timerItem)
@@ -840,11 +917,11 @@ class IslandHost(private val svc: MediaListener) {
                 5 -> { subject = dotItem; cardKind = 0; mode = 3; render() }
                 2 -> doOpen(timerItem)
             }
-            2 -> { val it = subject; if (it != null && it.kind == 0) { cardKind = 0; mode = 3; render() } }
         }
     }
     private fun onSwipe() {
         when (mode) {
+            4 -> { mode = 1; render() }
             2 -> { if (subject?.kind == 1) { mode = 1 } else mode = 1; render() }
             3 -> closeToCompact()
         }
