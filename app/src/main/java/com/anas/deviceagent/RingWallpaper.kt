@@ -430,3 +430,230 @@ class GlRing {
         }
     }
 }
+
+class RingWallpaper : WallpaperService() {
+    override fun onCreateEngine(): Engine = RE()
+
+    inner class RE : Engine() {
+        private val h = Handler(Looper.getMainLooper())
+        private var visible = false
+        private var gl: GlRing? = null
+        private var failed = false
+        private var viz: Visualizer? = null
+        private var vizFailed = false
+        private var vizStart = 0L
+        private var lastData = 0L
+        private val bands = FloatArray(32)
+        private var lastMeta = 0L
+        private var lastNow = 0L
+        private var bass = 0f; private var mid = 0f; private var high = 0f; private var bassAvg = 0f
+        private var punch = 0f; private var punchV = 0f
+        private var rT = 0f; private var rScale = 1f; private var rLoud = 0f; private var rSpin = 0f; private var rPulse = 0f
+        private var form = 0f; private var shown = ""; private var want = ""
+        private var blackIdle = true
+        private var simT = 0f
+        private val tick = Runnable { step() }
+
+        override fun onVisibilityChanged(v: Boolean) {
+            visible = v
+            h.removeCallbacks(tick)
+            if (v) {
+                blackIdle = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_black_idle", true)
+                failed = false
+                h.post(tick)
+            } else { stopViz(); releaseGl() }
+        }
+
+        override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            super.onSurfaceChanged(holder, format, width, height)
+            releaseGl()
+            if (visible) { h.removeCallbacks(tick); h.post(tick) }
+        }
+
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) { h.removeCallbacks(tick); releaseGl(); super.onSurfaceDestroyed(holder) }
+
+        override fun onDestroy() { visible = false; h.removeCallbacks(tick); stopViz(); releaseGl(); super.onDestroy() }
+
+        private fun releaseGl() { try { gl?.release() } catch (e: Throwable) {}; gl = null }
+
+        private fun stopViz() { try { viz?.enabled = false; viz?.release() } catch (e: Throwable) {}; viz = null }
+
+        private fun startViz() {
+            if (viz != null || vizFailed) return
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            try {
+                val v = Visualizer(0)
+                v.enabled = false
+                v.captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(256).coerceAtMost(Visualizer.getCaptureSizeRange()[1])
+                v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(vz: Visualizer?, w: ByteArray?, r: Int) {}
+                    override fun onFftDataCapture(vz: Visualizer?, fft: ByteArray?, r: Int) {
+                        if (fft == null) return
+                        val n = fft.size / 2
+                        var total = 0f
+                        val rawb = FloatArray(32)
+                        for (i in 0 until 32) {
+                            val from = 1 + i * (n - 1) / 32 / 2
+                            val to = Math.max(from + 1, 1 + (i + 1) * (n - 1) / 32 / 2)
+                            var s = 0f
+                            for (k in from until Math.min(to, n)) { val re = fft[2 * k].toFloat(); val im = fft[2 * k + 1].toFloat(); s += Math.hypot(re.toDouble(), im.toDouble()).toFloat() }
+                            rawb[i] = s / (to - from) / 60f
+                            total += rawb[i]
+                        }
+                        VizNorm.apply(this@RingWallpaper, rawb)
+                        for (i in 0 until 32) bands[i] = rawb[i]
+                        if (total > 0.05f) lastData = System.currentTimeMillis()
+                    }
+                }, Visualizer.getMaxCaptureRate(), false, true)
+                v.enabled = true; viz = v; vizStart = System.currentTimeMillis()
+            } catch (e: Throwable) { vizFailed = true; stopViz() }
+        }
+
+        private fun avg(a: FloatArray, from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += a[i]; return s / (to - from) }
+
+        private fun updateBands(real: Boolean, now: Long) {
+            val tb: Float; val tm: Float; val th: Float
+            if (real) {
+                tb = Math.min(1f, avg(bands, 0, 4) * 2.16f); tm = Math.min(1f, avg(bands, 4, 16) * 2.97f); th = Math.min(1f, avg(bands, 16, 32) * 4.05f)
+            } else {
+                val ph = (now % 500L) / 500f
+                val kick = Math.pow(Math.max(0.0, 1.0 - ph * 2.2), 3.0).toFloat()
+                tb = kick * 0.9f; tm = 0.35f + 0.25f * Math.sin(simT * 3.0).toFloat(); th = 0.3f + 0.3f * Math.sin(simT * 9.0).toFloat()
+            }
+            bass = if (tb > bass) bass + (tb - bass) * 0.8f else bass * 0.86f
+            mid += (tm - mid) * 0.2f
+            high = if (th > high) high + (th - high) * 0.5f else high * 0.88f
+            bassAvg = bassAvg * 0.96f + bass * 0.04f
+            val strong = bass > 0.4f && bass > bassAvg * 1.45f
+            if (strong) punchV += 0.6f * bass
+            punchV += -punch * 0.22f; punchV *= 0.82f; punch += punchV
+        }
+
+        private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
+
+        override fun onCreate(sh: SurfaceHolder) {
+            super.onCreate(sh)
+            setTouchEventsEnabled(true)
+            applyScale(NotifState.locked(this@RingWallpaper))
+        }
+
+        private var scaledLocked: Boolean? = null
+        private var lowBatt = false
+
+        /** Lock screen: sharper and 60fps. Unlocked (home screen, app drawer): cheaper so the launcher stays smooth. */
+        private fun applyScale(lockedNow: Boolean) {
+            val lb = WpExtras.lowBattery(this@RingWallpaper)
+            if (scaledLocked == lockedNow && lowBatt == lb) return
+            scaledLocked = lockedNow; lowBatt = lb
+            try {
+                val dm = resources.displayMetrics
+                val f = (if (lockedNow) 0.65f else 0.45f) * (if (lb) 0.75f else 1f)
+                surfaceHolder.setFixedSize((dm.widthPixels * f).toInt(), (dm.heightPixels * f).toInt())
+            } catch (e: Throwable) {}
+        }
+
+        private fun touchPulse() { punch = 1f; punchV = 0f; h.removeCallbacks(tick); h.post(tick) }
+
+        override fun onTouchEvent(e: android.view.MotionEvent) {
+            if (e.action == android.view.MotionEvent.ACTION_DOWN) touchPulse()
+        }
+
+        override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
+            if (action == "android.wallpaper.tap") touchPulse()
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
+        private fun step() {
+            if (!visible) return
+            applyScale(NotifState.locked(this@RingWallpaper))
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val playing = MusicGate.playing(this@RingWallpaper, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            if (playing && !wasPlaying) { playSince = now; idleSince = 0L }
+            if (!playing && wasPlaying) idleSince = now
+            wasPlaying = playing
+            if (!playing) {
+                stopViz()
+                bass = 0f; mid = 0f; high = 0f
+                if (now - lastMeta > 3000) { lastMeta = now; MusicState.refresh(this@RingWallpaper) }
+                render(false, false, now)
+                h.postDelayed(tick, if (blackIdle) (if (idleSince > 0L && now - idleSince < 1700L) 16L else 1000L) else if (WpExtras.lowBattery(this@RingWallpaper)) 66L else 33L)
+                return
+            }
+            startViz()
+            if (now - lastMeta > 3000) { lastMeta = now; MusicState.refresh(this@RingWallpaper) }
+            val vizLive = viz != null && now - lastData < 3000
+            if (viz != null && !vizLive && now - vizStart > 4000) { stopViz(); vizStart = now; vizFailed = false }
+            MusicState.mode = if (vizLive) "visualizer" else "simple"
+            render(true, vizLive, now)
+            val target = (if (NotifState.locked(this@RingWallpaper)) 16L else 40L) * (if (WpExtras.lowBattery(this@RingWallpaper)) 2L else 1L)
+            h.postDelayed(tick, Math.max(1L, target - (System.currentTimeMillis() - now)))
+        }
+
+        private var ovBmp: Bitmap? = null
+        private var ovKey = 0
+        private var rOff = 0f
+
+        private fun render(playing: Boolean, real: Boolean, now: Long) {
+            try {
+                var g = gl
+                if (g == null) {
+                    if (failed) return
+                    val ng = GlRing()
+                    if (!ng.init(surfaceHolder.surface)) {
+                        getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putString("ring_error", ng.error).apply()
+                        failed = true; ng.release(); return
+                    }
+                    gl = ng; g = ng; shown = ""; want = ""; form = 0f; ovKey = 0
+                }
+                val lock = NotifState.show(this@RingWallpaper)
+                val musicCard = lock && playing && (MusicState.songTitle.isNotBlank() || MusicState.songArtist.isNotBlank())
+                val hasCards = lock && (musicCard || NotifState.items.isNotEmpty())
+                val fr = surfaceHolder.surfaceFrame
+                val sw = fr.width(); val sh = fr.height()
+                if (hasCards && sw > 0 && sh > 0) {
+                    val key = java.util.Objects.hash(NotifState.version, musicCard, playing, MusicState.position() / 1000, MusicState.songTitle, MusicState.songArtist, MusicState.art, MusicState.isPlaying, now / 60000, sw, sh)
+                    if (key != ovKey) {
+                        ovKey = key
+                        val rh = (sh * 0.5f).toInt()
+                        var b = ovBmp
+                        if (b == null || b.width != sw || b.height != rh) { b = Bitmap.createBitmap(sw, rh, Bitmap.Config.ARGB_8888); ovBmp = b }
+                        b!!.eraseColor(Color.TRANSPARENT)
+                        val cv = Canvas(b)
+                        cv.translate(0f, -(sh - rh).toFloat())
+                        NotifRender.draw(cv, sw.toFloat(), sh.toFloat(), true, playing)
+                        g.setOverlay(b, rh.toFloat() / sh)
+                    }
+                } else if (ovKey != 0) { g.setOverlay(null, 0f); ovKey = 0 }
+                rOff += ((if (hasCards) 0.075f * sh else 0f) - rOff) * 0.1f
+                g.offY = rOff
+                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { g.black(); return }
+                val fade = if (!playing && blackIdle) 1f - (now - idleSince) / 1600f else if (playing && playSince > 0L && now - playSince < 1000L) (now - playSince) / 1000f else 1f
+                val dt = if (lastNow == 0L) 0.033f else ((now - lastNow) / 1000f).coerceIn(0.004f, 0.1f)
+                lastNow = now
+                if (playing) { simT += dt; updateBands(real, now) } else { punch *= 0.9f }
+                rT += dt
+                val loudT = if (playing) (0.55f * mid + 0.4f * bass + 0.5f * high).coerceIn(0f, 1f) else 0f
+                rLoud += (loudT - rLoud) * (if (loudT > rLoud) 0.06f else 0.010f) * (dt / 0.033f).coerceAtMost(3f)
+                val sT = 1f + 0.047f * bass + 0.068f * mid + 0.047f * high + 0.095f * punch.coerceIn(-0.4f, 1f)
+                rScale += (sT - rScale) * 0.2f
+                rPulse += (Math.max(0f, punch) * 1.35f + 0.47f * high + 0.34f * mid - rPulse) * 0.25f
+                rSpin += dt * (0.16f + 0.35f * rLoud)
+                // title: melt old, then form new
+                val t = if (playing) MusicState.songTitle.trim() else ""; val a = if (playing) MusicState.songArtist.trim() else ""
+                want = if (hasCards || (t.isEmpty() && a.isEmpty())) "" else if (a.isEmpty()) t else "$t - $a"
+                if (shown != want) {
+                    form -= dt / 0.7f
+                    if (form <= 0f) { form = 0f; shown = want; if (want.isNotEmpty()) g.setTitle(GlRing.titleMap(want)) }
+                } else if (shown.isNotEmpty()) form = Math.min(1f, form + dt / 1.2f)
+                val fs = form * form * (3f - 2f * form)
+                val ax = -0.95f + 0.09f * Math.sin(rT * 0.31).toFloat()
+                val ay = 0.5f + 0.30f * Math.sin(rT * 0.19).toFloat()
+                g.draw(ax, ay, rScale, 1f + 4.3f * (0.6f * rLoud + 0.4f * (0.6f * mid + 0.8f * high).coerceIn(0f, 1f)), rSpin, rT, rPulse.coerceIn(0f, 1f), fs, (0.35f + 0.9f * rLoud).coerceAtMost(1.2f), fade.coerceIn(0f, 1f))
+            } catch (e: Throwable) {
+                getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putString("ring_error", "render: " + e.message).apply()
+                failed = true; releaseGl()
+            }
+        }
+    }
+}
