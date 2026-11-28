@@ -607,7 +607,7 @@ class RingWallpaper : WallpaperService() {
                     gl = ng; g = ng; shown = ""; want = ""; form = 0f; ovKey = 0
                 }
                 val lock = NotifState.show(this@RingWallpaper)
-                val musicCard = lock && playing && (MusicState.songTitle.isNotBlank() || MusicState.songArtist.isNotBlank())
+                val musicCard = false
                 val hasCards = lock && musicCard
                 val fr = surfaceHolder.surfaceFrame
                 val sw = fr.width(); val sh = fr.height()
