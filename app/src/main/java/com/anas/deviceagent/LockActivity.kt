@@ -215,6 +215,7 @@ class LockActivity : Activity(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        LockService.hideShield(0)
         try { unregisterReceiver(rx) } catch (e: Throwable) {}
         if (MediaListener.onChange != null) MediaListener.onChange = null
     }
@@ -334,8 +335,8 @@ class LockActivity : Activity(), SensorEventListener {
         if (unlocking) return
         unlocking = true
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
-        val fin = Runnable { try { if (torch) { torch = false; toggleTorchOffQuiet() } } catch (e: Throwable) {}; after?.invoke(); finish(); overridePendingTransition(0, android.R.anim.fade_out) }
-        stage.animate().translationY(-H * 0.55f).alpha(0.45f).scaleX(0.9f).scaleY(0.9f).setDuration(190).setInterpolator(DecelerateInterpolator(1.4f))
+        val fin = Runnable { try { if (torch) { torch = false; toggleTorchOffQuiet() } } catch (e: Throwable) {}; after?.invoke(); closeAll() }
+        stage.animate().translationY(-H * 0.55f).alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(190).setInterpolator(DecelerateInterpolator(1.4f))
             .setListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     stage.animate().setListener(null)
@@ -349,6 +350,18 @@ class LockActivity : Activity(), SensorEventListener {
                     })
                 }
             }).start()
+    }
+    /** Removes every lock window: the cover overlay and this activity, with no leftover frame. */
+    private fun closeAll() {
+        try { stage.visibility = View.INVISIBLE; stage.animate().cancel() } catch (e: Throwable) {}
+        LockService.hideShield(0)
+        try { finishAndRemoveTask() } catch (e: Throwable) { finish() }
+        overridePendingTransition(0, 0)
+        h.postDelayed({ if (!isDestroyed) { try { finishAndRemoveTask() } catch (e: Throwable) {} } }, 500)
+    }
+    override fun onStop() {
+        super.onStop()
+        if (unlocking) { LockService.hideShield(0); try { finishAndRemoveTask() } catch (e: Throwable) {} }
     }
     private fun toggleTorchOffQuiet() { try { val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager; for (id in cm.cameraIdList) try { cm.setTorchMode(id, false) } catch (e: Throwable) {} } catch (e: Throwable) {} }
 }
