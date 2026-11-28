@@ -211,6 +211,7 @@ class LockHost(private val ctx: Context) : SensorEventListener {
     }
 
 
+    private var px = 0f; private var py = 0f
     private var sensorsOn = false
     private var sm: SensorManager? = null
     private fun startSensors() {
