@@ -15,6 +15,12 @@ object LockAssets {
     @Volatile var blurP: Bitmap? = null   // photo only, for the clock digits (they sit behind him)
     @Volatile var blurPC: Bitmap? = null  // photo plus him, for the notification cards (they sit in front)
 
+    /** Cheap: just the photo, so the cover overlay and window background can show it right away. */
+    @Synchronized fun quickPhoto(ctx: Context) {
+        if (photo != null) return
+        try { photo = ctx.assets.open("lock_photo.jpg").use { BitmapFactory.decodeStream(it) } } catch (e: Throwable) {}
+    }
+
     @Synchronized fun load(ctx: Context) {
         if (photo != null && blurPC != null) return
         try {

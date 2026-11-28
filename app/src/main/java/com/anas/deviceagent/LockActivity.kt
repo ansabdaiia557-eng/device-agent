@@ -117,8 +117,19 @@ class LockActivity : Activity(), SensorEventListener {
         }
         window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        LockAssets.quickPhoto(this)
+        window.setBackgroundDrawable(object : android.graphics.drawable.Drawable() {
+            private val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            override fun draw(c: android.graphics.Canvas) {
+                val b = LockAssets.photo ?: return
+                c.save(); LockDesign.apply(c, bounds.width(), bounds.height()); c.drawBitmap(b, 0f, 0f, p); c.restore()
+            }
+            override fun setAlpha(a: Int) {}
+            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+            @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+        })
         LockAssets.load(this)
-        stage = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        stage = FrameLayout(this)
         photoV = LockPhotoView(this); stage.addView(photoV)
         clock = LockClockView(this).also { stage.addView(it) }
         dateV = LockClockView(this, true)
@@ -377,7 +388,9 @@ class LockService : android.app.Service() {
         /** An opaque overlay (his photo and cutout) that covers the screen from the moment it turns on, until the lock activity is up. */
         fun showShield(c: Context) {
             try {
-                if (shield != null || LockAssets.photo == null || !android.provider.Settings.canDrawOverlays(c)) return
+                if (shield != null || !android.provider.Settings.canDrawOverlays(c)) return
+                LockAssets.quickPhoto(c)
+                if (LockAssets.photo == null) return
                 val wm = c.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
                 val v = FrameLayout(c.applicationContext).apply { setBackgroundColor(Color.BLACK); addView(LockPhotoView(c.applicationContext)); addView(LockFigureView(c.applicationContext)) }
                 val lp = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -385,7 +398,7 @@ class LockService : android.app.Service() {
                     android.graphics.PixelFormat.OPAQUE)
                 if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 wm.addView(v, lp); shield = v
-                mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 5000)
+                mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 8000)
             } catch (e: Throwable) { LockSetup.log(c, "shield failed: ${e.javaClass.simpleName}") }
         }
         fun hideShield(delay: Long) {
