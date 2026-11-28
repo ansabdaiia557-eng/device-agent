@@ -75,7 +75,7 @@ class LockClockView(ctx: Context, private val dateOnly: Boolean = false) : View(
     private val dst = RectF(0f, 0f, LockDesign.W, LockDesign.H)
     private val target = RectF(38f, 235f, 682f, 800f)
 
-    private fun timeText(): String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+    private fun timeText(): String = SimpleDateFormat("h:mm", Locale.US).format(Date())
 
     private fun buildPath(txt: String) {
         if (txt == pathFor) return
