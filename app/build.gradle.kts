@@ -11,7 +11,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 100
-        versionName = "0.70"
+        versionName = "0.71"
     }
     signingConfigs {
         create("fixed") {
