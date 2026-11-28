@@ -87,6 +87,7 @@ object LockSetup {
 }
 
 class LockActivity : Activity(), SensorEventListener {
+    companion object { @Volatile var alive = false }
     private lateinit var stage: FrameLayout
     private lateinit var clock: LockClockView
     private lateinit var dateV: LockClockView
@@ -112,6 +113,7 @@ class LockActivity : Activity(), SensorEventListener {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        alive = true
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true) } else {
             @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
@@ -226,6 +228,7 @@ class LockActivity : Activity(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        alive = false
         LockService.hideShield(0)
         try { unregisterReceiver(rx) } catch (e: Throwable) {}
         if (MediaListener.onChange != null) MediaListener.onChange = null
@@ -398,9 +401,10 @@ class LockService : android.app.Service() {
                     android.graphics.PixelFormat.OPAQUE)
                 if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 wm.addView(v, lp); shield = v
-                mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 8000)
+                mh.removeCallbacks(autoOff)
             } catch (e: Throwable) { LockSetup.log(c, "shield failed: ${e.javaClass.simpleName}") }
         }
+        fun armAutoOff() { mh.removeCallbacks(autoOff); mh.postDelayed(autoOff, 6000) }
         fun hideShield(delay: Long) {
             mh.postDelayed({
                 try { val v = shield; if (v != null) { (v.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).removeViewImmediate(v) } } catch (e: Throwable) {}
@@ -411,6 +415,13 @@ class LockService : android.app.Service() {
     private var reg = false
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
+            if (i?.action == Intent.ACTION_SCREEN_ON) {
+                if (!LockSetup.enabled(this@LockService)) return
+                LockService.showShield(this@LockService)
+                LockService.armAutoOff()
+                if (!LockActivity.alive) LockSetup.show(this@LockService, true)
+                return
+            }
             if (i?.action == Intent.ACTION_SCREEN_OFF) {
                 if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
                 LockSetup.log(this@LockService, "screen off, launching")
@@ -428,7 +439,7 @@ class LockService : android.app.Service() {
             val n = android.app.Notification.Builder(this, "lock").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Lock screen active").setOngoing(true).build()
             startForeground(77, n)
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
-        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF)); reg = true } catch (e: Throwable) {} }
+        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
         running = true
         return START_STICKY
     }
