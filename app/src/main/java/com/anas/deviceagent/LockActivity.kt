@@ -264,9 +264,9 @@ class LockActivity : Activity(), SensorEventListener {
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         val dp = resources.displayMetrics.density
-        val tx = (-e.values[0] / 9.8f).coerceIn(-0.6f, 0.6f) * 14f * dp
-        val ty = ((e.values[1] / 9.8f) - 0.75f).coerceIn(-0.5f, 0.5f) * 10f * dp
-        px += (tx - px) * 0.12f; py += (ty - py) * 0.12f
+        val tx = (-e.values[0] / 9.8f).coerceIn(-0.8f, 0.8f) * 34f * dp
+        val ty = ((e.values[1] / 9.8f) - 0.75f).coerceIn(-0.6f, 0.6f) * 24f * dp
+        px += (tx - px) * 0.18f; py += (ty - py) * 0.18f
         if (cards.expand < 0.05f) { clock.translationX = px; clock.translationY = py + entOff }
     }
 
