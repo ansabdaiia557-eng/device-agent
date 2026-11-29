@@ -233,6 +233,9 @@ class GlRing {
     private var hasOverlay = false
     private var oFrac = 0f
     private var oq: java.nio.FloatBuffer = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val surfQuery = IntArray(1)
+    private val ovArr = FloatArray(16)
+    private val rotM = FloatArray(9)
 
     fun setOverlay(bmp: Bitmap?, frac: Float) {
         if (bmp == null) { hasOverlay = false; return }
@@ -261,7 +264,9 @@ class GlRing {
         if (!hasOverlay || oProg == 0) return
         val top = -1f + 2f * oFrac
         oq.position(0)
-        oq.put(floatArrayOf(-1f, -1f, 0f, 1f, 1f, -1f, 1f, 1f, -1f, top, 0f, 0f, 1f, top, 1f, 0f)); oq.position(0)
+        ovArr[0] = -1f; ovArr[1] = -1f; ovArr[2] = 0f; ovArr[3] = 1f; ovArr[4] = 1f; ovArr[5] = -1f; ovArr[6] = 1f; ovArr[7] = 1f
+        ovArr[8] = -1f; ovArr[9] = top; ovArr[10] = 0f; ovArr[11] = 0f; ovArr[12] = 1f; ovArr[13] = top; ovArr[14] = 1f; ovArr[15] = 0f
+        oq.put(ovArr); oq.position(0)
         GLES20.glUseProgram(oProg)
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oTex)
@@ -328,9 +333,8 @@ class GlRing {
     }
 
     fun black() {
-        val a = IntArray(1)
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, a, 0); w = a[0]
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, a, 0); h = a[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, surfQuery, 0); w = surfQuery[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, surfQuery, 0); h = surfQuery[0]
         GLES20.glViewport(0, 0, w, h)
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         drawOverlay()
@@ -338,20 +342,16 @@ class GlRing {
     }
 
     fun draw(ax: Float, ay: Float, scale: Float, wave: Float, spin: Float, time: Float, pulse: Float, form: Float, liq: Float, fade: Float) {
-        val a = IntArray(1)
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, a, 0); w = a[0]
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, a, 0); h = a[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, surfQuery, 0); w = surfQuery[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, surfQuery, 0); h = surfQuery[0]
         GLES20.glViewport(0, 0, w, h)
         GLES20.glUseProgram(prog)
         val cx = Math.cos(ax.toDouble()); val sx = Math.sin(ax.toDouble()); val cy = Math.cos(ay.toDouble()); val sy = Math.sin(ay.toDouble())
-        // R = Ry * Rx
-        val rx = arrayOf(doubleArrayOf(1.0, 0.0, 0.0), doubleArrayOf(0.0, cx, -sx), doubleArrayOf(0.0, sx, cx))
-        val ry = arrayOf(doubleArrayOf(cy, 0.0, sy), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(-sy, 0.0, cy))
-        val r = Array(3) { DoubleArray(3) }
-        for (i in 0 until 3) for (j in 0 until 3) { var s = 0.0; for (k in 0 until 3) s += ry[i][k] * rx[k][j]; r[i][j] = s }
-        val m = FloatArray(9)
-        for (j in 0 until 3) for (i in 0 until 3) m[j * 3 + i] = r[i][j].toFloat()   // column-major
-        GLES20.glUniformMatrix3fv(u("uR"), 1, false, m, 0)
+        // R = Ry * Rx, written out directly (column-major)
+        rotM[0] = cy.toFloat(); rotM[1] = 0f; rotM[2] = (-sy).toFloat()
+        rotM[3] = (sy * sx).toFloat(); rotM[4] = cx.toFloat(); rotM[5] = (cy * sx).toFloat()
+        rotM[6] = (sy * cx).toFloat(); rotM[7] = (-sx).toFloat(); rotM[8] = (cy * cx).toFloat()
+        GLES20.glUniformMatrix3fv(u("uR"), 1, false, rotM, 0)
         GLES20.glUniform2f(u("uRes"), w.toFloat(), h.toFloat())
         GLES20.glUniform1f(u("uScale"), scale); GLES20.glUniform1f(u("uWave"), wave); GLES20.glUniform1f(u("uSpin"), spin)
         GLES20.glUniform1f(u("uTime"), time); GLES20.glUniform1f(u("uPulse"), pulse); GLES20.glUniform1f(u("uForm"), form); GLES20.glUniform1f(u("uLiq"), liq); GLES20.glUniform1f(u("uFade"), fade); GLES20.glUniform1f(u("uOffY"), offY)
@@ -445,6 +445,7 @@ class RingWallpaper : WallpaperService() {
         private var vizStart = 0L
         private var lastData = 0L
         private val bands = FloatArray(32)
+        private val rawb = FloatArray(32)
         private var lastMeta = 0L
         private var lastNow = 0L
         private var bass = 0f; private var mid = 0f; private var high = 0f; private var bassAvg = 0f
@@ -459,6 +460,7 @@ class RingWallpaper : WallpaperService() {
             visible = v
             h.removeCallbacks(tick)
             if (v) {
+                idleBlackSettled = false
                 blackIdle = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_black_idle", true)
                 failed = false
                 if (surfaceAlive) h.post(tick)
@@ -468,12 +470,14 @@ class RingWallpaper : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             surfaceAlive = true
+            idleBlackSettled = false
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceAlive = true
+            idleBlackSettled = false
             failed = false
             releaseGl()
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
@@ -506,7 +510,6 @@ class RingWallpaper : WallpaperService() {
                         if (fft == null) return
                         val n = fft.size / 2
                         var total = 0f
-                        val rawb = FloatArray(32)
                         for (i in 0 until 32) {
                             val from = 1 + i * (n - 1) / 32 / 2
                             val to = Math.max(from + 1, 1 + (i + 1) * (n - 1) / 32 / 2)
@@ -519,7 +522,7 @@ class RingWallpaper : WallpaperService() {
                         for (i in 0 until 32) bands[i] = rawb[i]
                         if (total > 0.05f) lastData = System.currentTimeMillis()
                     }
-                }, Visualizer.getMaxCaptureRate(), false, true)
+                }, Math.min(Visualizer.getMaxCaptureRate(), 12000), false, true)
                 v.enabled = true; viz = v; vizStart = System.currentTimeMillis()
             } catch (e: Throwable) { vizFailed = true; stopViz() }
         }
@@ -545,6 +548,7 @@ class RingWallpaper : WallpaperService() {
         }
 
         private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
+        private var idleBlackSettled = false
 
         override fun onCreate(sh: SurfaceHolder) {
             super.onCreate(sh)
@@ -567,7 +571,7 @@ class RingWallpaper : WallpaperService() {
             } catch (e: Throwable) {}
         }
 
-        private fun touchPulse() { punch = 1f; punchV = 0f; if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) } }
+        private fun touchPulse() { punch = 1f; punchV = 0f; idleBlackSettled = false; if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) } }
 
         override fun onTouchEvent(e: android.view.MotionEvent) {
             if (e.action == android.view.MotionEvent.ACTION_DOWN) touchPulse()
@@ -584,7 +588,7 @@ class RingWallpaper : WallpaperService() {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@RingWallpaper, System.currentTimeMillis())
             val now = System.currentTimeMillis()
-            if (playing && !wasPlaying) { playSince = now; idleSince = 0L }
+            if (playing && !wasPlaying) { playSince = now; idleSince = 0L; idleBlackSettled = false }
             if (!playing && wasPlaying) idleSince = now
             wasPlaying = playing
             if (!playing) {
@@ -642,7 +646,7 @@ class RingWallpaper : WallpaperService() {
                 } else if (ovKey != 0) { g.setOverlay(null, 0f); ovKey = 0 }
                 rOff += ((if (hasCards) 0.075f * sh else 0f) - rOff) * 0.1f
                 g.offY = rOff
-                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { g.black(); return }
+                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { if (idleBlackSettled && !lock) return; idleBlackSettled = true; g.black(); return }
                 val fade = if (!playing && blackIdle) 1f - (now - idleSince) / 1600f else if (playing && playSince > 0L && now - playSince < 1000L) (now - playSince) / 1000f else 1f
                 val dt = if (lastNow == 0L) 0.033f else ((now - lastNow) / 1000f).coerceIn(0.004f, 0.1f)
                 lastNow = now

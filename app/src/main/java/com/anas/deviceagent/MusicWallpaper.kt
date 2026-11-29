@@ -109,6 +109,7 @@ class MusicWallpaper : WallpaperService() {
         private var vizStart = 0L
         private var lastData = 0L
         private val bands = FloatArray(32)
+        private val rawb = FloatArray(32)
         private var lastMeta = 0L
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = android.graphics.BlurMaskFilter(14f, android.graphics.BlurMaskFilter.Blur.NORMAL) }
@@ -116,6 +117,10 @@ class MusicWallpaper : WallpaperService() {
         private var baseBmp: Bitmap? = null
         private var baseW = 0
         private var baseH = 0
+        private var baseStamp = 0L
+        private val loadRect = android.graphics.RectF()
+        private val vibPath = android.graphics.Path()
+        private val barRect = android.graphics.RectF()
         // beat / band envelopes
         private var bass = 0f; private var mid = 0f; private var high = 0f
         private var bassAvg = 0f
@@ -160,18 +165,20 @@ class MusicWallpaper : WallpaperService() {
         }
 
         private fun loadBase(w: Int, h: Int) {
-            if (baseBmp != null && baseW == w && baseH == h) return
             try {
                 val f = java.io.File(filesDir, "wp_base.jpg")
-                if (!f.exists()) { baseBmp = null; return }
+                val stamp = if (f.exists()) f.lastModified() * 31 + f.length() else 0L
+                if (baseBmp != null && baseW == w && baseH == h && baseStamp == stamp) return
+                if (!f.exists()) { baseBmp = null; baseStamp = 0L; return }
                 val src = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return
                 val sc = Math.max(w.toFloat() / src.width, h.toFloat() / src.height)
                 val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val cv = Canvas(out)
                 val bw = src.width * sc; val bh = src.height * sc
-                cv.drawBitmap(src, null, RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
-                baseBmp = out; baseW = w; baseH = h
-            } catch (e: Throwable) { baseBmp = null }
+                loadRect.set((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2)
+                cv.drawBitmap(src, null, loadRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                baseBmp = out; baseW = w; baseH = h; baseStamp = stamp
+            } catch (e: Throwable) { baseBmp = null; baseStamp = 0L }
         }
 
         private var lastTap = 0L
@@ -190,6 +197,7 @@ class MusicWallpaper : WallpaperService() {
             lastTap = now
             codeScene.flash(b, System.currentTimeMillis())
             MusicState.control(b)
+            idleBlackSettled = false
             if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) }
         }
 
@@ -205,34 +213,39 @@ class MusicWallpaper : WallpaperService() {
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
             h.removeCallbacks(tick)
-            if (v) { baseBmp = null; loadSettings(); if (surfaceAlive) h.post(tick) } else stopAll()
+            if (v) { idleBlackSettled = false; loadSettings(); if (surfaceAlive) h.post(tick) } else stopAll()
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             surfaceAlive = true
+            idleBlackSettled = false
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceAlive = true
+            idleBlackSettled = false
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) { stopAll(); surfaceAlive = false; super.onSurfaceDestroyed(holder) }
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) { stopAll(); baseBmp = null; baseStamp = 0L; surfaceAlive = false; super.onSurfaceDestroyed(holder) }
 
         override fun onDestroy() {
             visible = false
             stopAll()
+            baseBmp = null; baseStamp = 0L
             super.onDestroy()
         }
 
-        /** Fully stop the engine: no scheduled callbacks, no Visualizer, and
-         *  the cached base photo is dropped. Nothing runs again until the
-         *  surface is created / the wallpaper becomes visible again, so a
-         *  locked phone with the screen off costs no battery at all. */
-        private fun stopAll() { h.removeCallbacks(tick); stopViz(); baseBmp = null }
+        /** Fully stop the engine: no scheduled callbacks, no Visualizer.
+         *  The cached base photo is kept so the next reveal does not
+         *  re-decode it; it is dropped only when the surface is destroyed.
+         *  Nothing runs again until the surface is created / the wallpaper
+         *  becomes visible again, so a locked phone with the screen off
+         *  costs no battery at all. */
+        private fun stopAll() { h.removeCallbacks(tick); stopViz() }
 
         private fun stopViz() {
             try { viz?.enabled = false; viz?.release() } catch (e: Throwable) {}
@@ -252,7 +265,6 @@ class MusicWallpaper : WallpaperService() {
                         if (fft == null) return
                         val n = fft.size / 2
                         var total = 0f
-                        val rawb = FloatArray(32)
                         for (i in 0 until 32) {
                             val from = 1 + i * (n - 1) / 32 / 2
                             val to = Math.max(from + 1, 1 + (i + 1) * (n - 1) / 32 / 2)
@@ -268,7 +280,7 @@ class MusicWallpaper : WallpaperService() {
                         for (i in 0 until 32) bands[i] = rawb[i]
                         if (total > 0.05f) lastData = System.currentTimeMillis()
                     }
-                }, Visualizer.getMaxCaptureRate(), false, true)
+                }, Math.min(Visualizer.getMaxCaptureRate(), 12000), false, true)
                 v.enabled = true
                 viz = v
                 vizStart = System.currentTimeMillis()
@@ -279,13 +291,14 @@ class MusicWallpaper : WallpaperService() {
         }
 
         private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
+        private var idleBlackSettled = false
 
         private fun step() {
             if (!visible || !surfaceAlive) return
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@MusicWallpaper, System.currentTimeMillis())
             val now = System.currentTimeMillis()
-            if (playing && !wasPlaying) { playSince = now; idleSince = 0L }
+            if (playing && !wasPlaying) { playSince = now; idleSince = 0L; idleBlackSettled = false }
             if (!playing && wasPlaying) idleSince = now
             wasPlaying = playing
             if (!playing) {
@@ -344,13 +357,14 @@ class MusicWallpaper : WallpaperService() {
         }
 
         private fun draw(playing: Boolean, real: Boolean, now: Long) {
+            if (!playing && blackIdle && idleBlackSettled && !NotifState.show(this@MusicWallpaper)) return
             val holder = surfaceHolder
             var c: Canvas? = null
             var ov = 0f
             try {
                 c = holder.lockCanvas() ?: return
                 val w = c.width.toFloat(); val hh = c.height.toFloat()
-                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { c.drawColor(Color.BLACK); return }
+                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { idleBlackSettled = true; c.drawColor(Color.BLACK); return }
                 ov = if (!playing && blackIdle) (now - idleSince) / 1600f else if (playing && playSince > 0L && now - playSince < 1000L) 1f - (now - playSince) / 1000f else 0f
                 t += 0.033f
                 loadBase(c.width, c.height)
@@ -372,7 +386,7 @@ class MusicWallpaper : WallpaperService() {
                     // 1) speaker vibration: only a soft round patch around the radio
                     val s = 1f + (if (S.vibration) (0.010f * bass + 0.02f * punch) * ir else 0f)
                     c.save()
-                    val path = android.graphics.Path(); path.addCircle(cx, cy, rad, android.graphics.Path.Direction.CW)
+                    val path = vibPath.apply { reset(); addCircle(cx, cy, rad, android.graphics.Path.Direction.CW) }
                     c.clipPath(path)
                     if (S.vibration) c.translate((rnd.nextFloat() - 0.5f) * 2.5f * bass * ir, (rnd.nextFloat() - 0.5f) * 2.5f * bass * ir)
                     c.scale(s, s, cx, cy)
@@ -590,7 +604,8 @@ class MusicWallpaper : WallpaperService() {
                 else (0.2f + 0.6f * bass * (1f - i / 40f) + 0.15f * Math.sin((t * 4f + i * 0.45f).toDouble()).toFloat()).coerceIn(0.05f, 1f)
                 val bh = v * hh * 0.3f
                 paint.color = base; paint.alpha = 200
-                c.drawRoundRect(RectF(i * bw + bw * 0.15f, hh * 0.78f - bh, (i + 1) * bw - bw * 0.15f, hh * 0.78f + bh * 0.4f), bw / 3, bw / 3, paint)
+                barRect.set(i * bw + bw * 0.15f, hh * 0.78f - bh, (i + 1) * bw - bw * 0.15f, hh * 0.78f + bh * 0.4f)
+                c.drawRoundRect(barRect, bw / 3, bw / 3, paint)
             }
             paint.alpha = 255
         }

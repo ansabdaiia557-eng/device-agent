@@ -59,6 +59,10 @@ class CodeScene {
     private val btn = arrayOf(RectF(), RectF(), RectF())
     private var flashIdx = -1; private var flashAt = 0L
     private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
+    private val mousePath = Path()
+    private val btnPath = Path()
+    private var rtlLay: StaticLayout? = null
+    private var rtlLayKey = ""
     private var rtl = false
     private var bx0 = 0f; private var by0 = 0f; private var bvx = 0f; private var bvy = 0f
     fun hit(x: Float, y: Float): Int {
@@ -273,9 +277,10 @@ class CodeScene {
             tp.textSize = ts * 1.05f
             // one soft block for shaped RTL text: pushed as a whole, springs back
             val lw = (w * 0.86f).toInt()
-            val lay = StaticLayout.Builder.obtain(s, 0, s.length, tp, lw)
+            val rtlKey = s + "|" + lw + "|" + tp.textSize
+            val lay = if (rtlLay != null && rtlLayKey == rtlKey) rtlLay!! else StaticLayout.Builder.obtain(s, 0, s.length, tp, lw)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(TextDirectionHeuristics.ANYRTL_LTR)
-                .setLineSpacing(0f, 1.25f).build()
+                .setLineSpacing(0f, 1.25f).build().also { rtlLay = it; rtlLayKey = rtlKey }
             val cx0 = left + lw / 2f + bx0; val cy0 = top + lay.height / 2f + by0
             val ddx = cx0 - curX; val ddy = cy0 - curY; val dd = Math.hypot(ddx.toDouble(), ddy.toDouble()).toFloat()
             if (playing && dd < pushR * 1.8f && dd > 1f) { val f = 1f - dd / (pushR * 1.8f); bvx += ddx / dd * f * 0.5f + cvx * 0.04f * f; bvy += ddy / dd * f * 0.5f + cvy * 0.04f * f }
@@ -377,7 +382,7 @@ class CodeScene {
             c.drawCircle(rx, ry, 8f + q * w * 0.06f, p)
             p.style = Paint.Style.FILL
         }
-        val path = Path()
+        val path = mousePath.apply { reset() }
         val k = w * 0.0042f
         path.moveTo(curX, curY); path.lineTo(curX, curY + 17f * k); path.lineTo(curX + 4.2f * k, curY + 13.2f * k)
         path.lineTo(curX + 7.6f * k, curY + 20f * k); path.lineTo(curX + 10f * k, curY + 18.8f * k); path.lineTo(curX + 6.6f * k, curY + 12f * k)
@@ -438,7 +443,7 @@ class CodeScene {
             p.style = Paint.Style.FILL
             p.color = if (fl > 0.3f) Color.BLACK else Color.rgb(60, 255, 140)
             val cx = r.centerX(); val cy = r.centerY(); val u = bh * 0.22f
-            val path = Path()
+            val path = btnPath.apply { reset() }
             when (i) {
                 0 -> { path.moveTo(cx + u * 1.6f, cy - u * 1.4f); path.lineTo(cx - u * 0.2f, cy); path.lineTo(cx + u * 1.6f, cy + u * 1.4f); path.close()
                        c.drawPath(path, p); c.drawRect(cx - u * 1.9f, cy - u * 1.4f, cx - u * 1.3f, cy + u * 1.4f, p) }

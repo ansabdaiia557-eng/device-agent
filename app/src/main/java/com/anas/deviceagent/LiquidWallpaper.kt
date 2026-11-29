@@ -199,6 +199,8 @@ class GlLiquid {
     private var hasOverlay = false
     private var oFrac = 0f
     private var oq: java.nio.FloatBuffer = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val surfQuery = IntArray(1)
+    private val ovArr = FloatArray(16)
 
     fun setOverlay(bmp: Bitmap?, frac: Float) {
         if (bmp == null) { hasOverlay = false; return }
@@ -227,7 +229,9 @@ class GlLiquid {
         if (!hasOverlay || oProg == 0) return
         val top = -1f + 2f * oFrac
         oq.position(0)
-        oq.put(floatArrayOf(-1f, -1f, 0f, 1f, 1f, -1f, 1f, 1f, -1f, top, 0f, 0f, 1f, top, 1f, 0f)); oq.position(0)
+        ovArr[0] = -1f; ovArr[1] = -1f; ovArr[2] = 0f; ovArr[3] = 1f; ovArr[4] = 1f; ovArr[5] = -1f; ovArr[6] = 1f; ovArr[7] = 1f
+        ovArr[8] = -1f; ovArr[9] = top; ovArr[10] = 0f; ovArr[11] = 0f; ovArr[12] = 1f; ovArr[13] = top; ovArr[14] = 1f; ovArr[15] = 0f
+        oq.put(ovArr); oq.position(0)
         GLES20.glUseProgram(oProg)
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oTex)
@@ -297,9 +301,8 @@ class GlLiquid {
     }
 
     fun black() {
-        val a = IntArray(1)
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, a, 0); w = a[0]
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, a, 0); h = a[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, surfQuery, 0); w = surfQuery[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, surfQuery, 0); h = surfQuery[0]
         GLES20.glViewport(0, 0, w, h)
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         drawOverlay()
@@ -307,9 +310,8 @@ class GlLiquid {
     }
 
     fun draw(bass: Float, beat: Float, high: Float, time: Float, panX: Float, stretch: Float, fade: Float, panY: Float = 0f, dx: Float = 1f, dy: Float = 0f, pl: Float = 0f, pr: Float = 0f, pd: Float = 0f, pu: Float = 0f) {
-        val a = IntArray(1)
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, a, 0); w = a[0]
-        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, a, 0); h = a[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_WIDTH, surfQuery, 0); w = surfQuery[0]
+        EGL14.eglQuerySurface(dpy, surf, EGL14.EGL_HEIGHT, surfQuery, 0); h = surfQuery[0]
         GLES20.glViewport(0, 0, w, h)
         GLES20.glUseProgram(prog)
         GLES20.glUniform2f(u("uRes"), w.toFloat(), h.toFloat())
@@ -402,6 +404,7 @@ class LiquidWallpaper : WallpaperService() {
         private var vizStart = 0L
         private var lastData = 0L
         private val bands = FloatArray(32)
+        private val rawb = FloatArray(32)
         private var lastMeta = 0L
         private var lastNow = 0L
         private var bass = 0f; private var mid = 0f; private var high = 0f; private var bassAvg = 0f
@@ -422,6 +425,7 @@ class LiquidWallpaper : WallpaperService() {
             visible = v
             h.removeCallbacks(tick)
             if (v) {
+                idleBlackSettled = false
                 blackIdle = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_black_idle", true)
                 rimOn = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_liquid_rim", true)
                 failed = false
@@ -432,12 +436,14 @@ class LiquidWallpaper : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             surfaceAlive = true
+            idleBlackSettled = false
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceAlive = true
+            idleBlackSettled = false
             failed = false
             releaseGl()
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
@@ -470,7 +476,6 @@ class LiquidWallpaper : WallpaperService() {
                         if (fft == null) return
                         val n = fft.size / 2
                         var total = 0f
-                        val rawb = FloatArray(32)
                         for (i in 0 until 32) {
                             val from = 1 + i * (n - 1) / 32 / 2
                             val to = Math.max(from + 1, 1 + (i + 1) * (n - 1) / 32 / 2)
@@ -510,6 +515,7 @@ class LiquidWallpaper : WallpaperService() {
         }
 
         private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
+        private var idleBlackSettled = false
 
         override fun onCreate(sh: SurfaceHolder) {
             super.onCreate(sh)
@@ -540,7 +546,7 @@ class LiquidWallpaper : WallpaperService() {
 
         private fun touchStart(x: Float, y: Float) {
             touchAt(x, y)
-            touchDown = true; touchT0 = System.currentTimeMillis()
+            touchDown = true; touchT0 = System.currentTimeMillis(); idleBlackSettled = false
             if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) }
         }
 
@@ -563,7 +569,7 @@ class LiquidWallpaper : WallpaperService() {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@LiquidWallpaper, System.currentTimeMillis())
             val now = System.currentTimeMillis()
-            if (playing && !wasPlaying) { playSince = now; idleSince = 0L }
+            if (playing && !wasPlaying) { playSince = now; idleSince = 0L; idleBlackSettled = false }
             if (!playing && wasPlaying) idleSince = now
             wasPlaying = playing
             if (!playing) {
@@ -631,7 +637,7 @@ class LiquidWallpaper : WallpaperService() {
                     val su = (now - shatStart) / 1000f / 1.3f
                     g.shat = if (shatStart > 0L && su in 0f..1f && playing) (Math.sin(Math.PI * su).toFloat().let { it * Math.sqrt(it.toDouble()).toFloat() }) * 0.95f else 0f
                 }
-                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { g.black(); return }
+                if (!playing && blackIdle && (idleSince == 0L || now - idleSince >= 1600L)) { if (idleBlackSettled && !lock) return; idleBlackSettled = true; g.black(); return }
                 val fade = if (!playing && blackIdle) 1f - (now - idleSince) / 1600f else if (playing && playSince > 0L && now - playSince < 1000L) (now - playSince) / 1000f else 1f
                 val dt = if (lastNow == 0L) 0.033f else ((now - lastNow) / 1000f).coerceIn(0.004f, 0.1f)
                 lastNow = now
