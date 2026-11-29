@@ -437,6 +437,7 @@ class RingWallpaper : WallpaperService() {
     inner class RE : Engine() {
         private val h = Handler(Looper.getMainLooper())
         private var visible = false
+        private var surfaceAlive = false
         private var gl: GlRing? = null
         private var failed = false
         private var viz: Visualizer? = null
@@ -460,19 +461,33 @@ class RingWallpaper : WallpaperService() {
             if (v) {
                 blackIdle = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_black_idle", true)
                 failed = false
-                h.post(tick)
-            } else { stopViz(); releaseGl() }
+                if (surfaceAlive) h.post(tick)
+            } else stopAll()
+        }
+
+        override fun onSurfaceCreated(holder: SurfaceHolder) {
+            super.onSurfaceCreated(holder)
+            surfaceAlive = true
+            if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            surfaceAlive = true
+            failed = false
             releaseGl()
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) { h.removeCallbacks(tick); releaseGl(); super.onSurfaceDestroyed(holder) }
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) { stopAll(); surfaceAlive = false; super.onSurfaceDestroyed(holder) }
 
-        override fun onDestroy() { visible = false; h.removeCallbacks(tick); stopViz(); releaseGl(); super.onDestroy() }
+        override fun onDestroy() { visible = false; stopAll(); super.onDestroy() }
+
+        /** Fully stop the engine: no scheduled callbacks, no Visualizer, no GL.
+         *  Nothing runs again until the surface is created / the wallpaper
+         *  becomes visible again, so a locked phone with the screen off costs
+         *  no battery at all. */
+        private fun stopAll() { h.removeCallbacks(tick); stopViz(); releaseGl() }
 
         private fun releaseGl() { try { gl?.release() } catch (e: Throwable) {}; gl = null }
 
@@ -552,7 +567,7 @@ class RingWallpaper : WallpaperService() {
             } catch (e: Throwable) {}
         }
 
-        private fun touchPulse() { punch = 1f; punchV = 0f; h.removeCallbacks(tick); h.post(tick) }
+        private fun touchPulse() { punch = 1f; punchV = 0f; if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) } }
 
         override fun onTouchEvent(e: android.view.MotionEvent) {
             if (e.action == android.view.MotionEvent.ACTION_DOWN) touchPulse()
@@ -564,7 +579,7 @@ class RingWallpaper : WallpaperService() {
         }
 
         private fun step() {
-            if (!visible) return
+            if (!visible || !surfaceAlive) return
             applyScale(NotifState.locked(this@RingWallpaper))
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@RingWallpaper, System.currentTimeMillis())

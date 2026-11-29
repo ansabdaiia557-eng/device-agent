@@ -103,6 +103,7 @@ class MusicWallpaper : WallpaperService() {
     inner class E : Engine() {
         private val h = Handler(Looper.getMainLooper())
         private var visible = false
+        private var surfaceAlive = false
         private var viz: Visualizer? = null
         private var vizFailed = false
         private var vizStart = 0L
@@ -189,7 +190,7 @@ class MusicWallpaper : WallpaperService() {
             lastTap = now
             codeScene.flash(b, System.currentTimeMillis())
             MusicState.control(b)
-            h.removeCallbacks(tick); h.post(tick)
+            if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onTouchEvent(e: android.view.MotionEvent) {
@@ -204,20 +205,34 @@ class MusicWallpaper : WallpaperService() {
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
             h.removeCallbacks(tick)
-            if (v) { baseBmp = null; loadSettings(); h.post(tick) } else stopViz()
+            if (v) { baseBmp = null; loadSettings(); if (surfaceAlive) h.post(tick) } else stopAll()
+        }
+
+        override fun onSurfaceCreated(holder: SurfaceHolder) {
+            super.onSurfaceCreated(holder)
+            surfaceAlive = true
+            if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            surfaceAlive = true
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) { stopAll(); surfaceAlive = false; super.onSurfaceDestroyed(holder) }
+
         override fun onDestroy() {
             visible = false
-            h.removeCallbacks(tick)
-            stopViz()
+            stopAll()
             super.onDestroy()
         }
+
+        /** Fully stop the engine: no scheduled callbacks, no Visualizer, and
+         *  the cached base photo is dropped. Nothing runs again until the
+         *  surface is created / the wallpaper becomes visible again, so a
+         *  locked phone with the screen off costs no battery at all. */
+        private fun stopAll() { h.removeCallbacks(tick); stopViz(); baseBmp = null }
 
         private fun stopViz() {
             try { viz?.enabled = false; viz?.release() } catch (e: Throwable) {}
@@ -266,7 +281,7 @@ class MusicWallpaper : WallpaperService() {
         private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
 
         private fun step() {
-            if (!visible) return
+            if (!visible || !surfaceAlive) return
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@MusicWallpaper, System.currentTimeMillis())
             val now = System.currentTimeMillis()

@@ -394,6 +394,7 @@ class LiquidWallpaper : WallpaperService() {
     inner class LE : Engine() {
         private val h = Handler(Looper.getMainLooper())
         private var visible = false
+        private var surfaceAlive = false
         private var gl: GlLiquid? = null
         private var failed = false
         private var viz: Visualizer? = null
@@ -424,19 +425,33 @@ class LiquidWallpaper : WallpaperService() {
                 blackIdle = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_black_idle", true)
                 rimOn = getSharedPreferences("prefs", Context.MODE_PRIVATE).getBoolean("wp_liquid_rim", true)
                 failed = false
-                h.post(tick)
-            } else { stopViz(); releaseGl() }
+                if (surfaceAlive) h.post(tick)
+            } else stopAll()
+        }
+
+        override fun onSurfaceCreated(holder: SurfaceHolder) {
+            super.onSurfaceCreated(holder)
+            surfaceAlive = true
+            if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            surfaceAlive = true
+            failed = false
             releaseGl()
             if (visible) { h.removeCallbacks(tick); h.post(tick) }
         }
 
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) { h.removeCallbacks(tick); releaseGl(); super.onSurfaceDestroyed(holder) }
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) { stopAll(); surfaceAlive = false; super.onSurfaceDestroyed(holder) }
 
-        override fun onDestroy() { visible = false; h.removeCallbacks(tick); stopViz(); releaseGl(); super.onDestroy() }
+        override fun onDestroy() { visible = false; stopAll(); super.onDestroy() }
+
+        /** Fully stop the engine: no scheduled callbacks, no Visualizer, no GL.
+         *  Nothing runs again until the surface is created / the wallpaper
+         *  becomes visible again, so a locked phone with the screen off costs
+         *  no battery at all. */
+        private fun stopAll() { h.removeCallbacks(tick); stopViz(); releaseGl() }
 
         private fun releaseGl() { try { gl?.release() } catch (e: Throwable) {}; gl = null }
 
@@ -526,7 +541,7 @@ class LiquidWallpaper : WallpaperService() {
         private fun touchStart(x: Float, y: Float) {
             touchAt(x, y)
             touchDown = true; touchT0 = System.currentTimeMillis()
-            h.removeCallbacks(tick); h.post(tick)
+            if (visible && surfaceAlive) { h.removeCallbacks(tick); h.post(tick) }
         }
 
         override fun onTouchEvent(e: android.view.MotionEvent) {
@@ -543,7 +558,7 @@ class LiquidWallpaper : WallpaperService() {
         }
 
         private fun step() {
-            if (!visible) return
+            if (!visible || !surfaceAlive) return
             applyScale(NotifState.locked(this@LiquidWallpaper))
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@LiquidWallpaper, System.currentTimeMillis())
