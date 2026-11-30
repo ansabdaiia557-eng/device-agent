@@ -1,5 +1,6 @@
 package com.anas.deviceagent
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,6 +18,7 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,29 +41,6 @@ class LockPhotoView(ctx: Context) : View(ctx) {
         val b = LockAssets.photo ?: run { c.drawColor(Color.BLACK); return }
         c.save(); LockDesign.apply(c, width, height); c.drawBitmap(b, 0f, 0f, p); c.restore()
     }
-}
-
-/** iOS-style spring, critically damped: snappy, no overshoot, ~99% settled by the end
- *  of a 350-400ms run. x(t) = 1 - (1 + w*t) * e^(-w*t). */
-object IosSpring {
-    private const val W = 9f
-    fun ease(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        if (x <= 0f) return 0f
-        if (x >= 1f) return 1f
-        val wt = W * x
-        return 1f - (1f + wt) * Math.exp(-wt.toDouble()).toFloat()
-    }
-    fun easeOutCubic(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        val r = 1f - x
-        return 1f - r * r * r
-    }
-}
-
-/** TimeInterpolator backed by the iOS spring curve, for ValueAnimators. */
-class IosSpringInterpolator : android.animation.TimeInterpolator {
-    override fun getInterpolation(input: Float): Float = IosSpring.ease(input)
 }
 
 /** His outline glow and the cut-out. */
@@ -130,54 +109,20 @@ class LockClockView(ctx: Context, private val dateOnly: Boolean = false) : View(
 }
 
 /** Glass notification cards, torch and camera buttons. The drawer motion moves the whole view, so it costs nothing per frame.
- *  expand 0 = stack at the bottom, 1 = scrollable list.
- *  iOS grouped stack, researched iPhone model (replica-measured, Apple never published
- *  the numbers): collapsed = front card + 2 peeking (9 px per depth, scale 1.00/0.94/0.88,
- *  shade 0/0.35/0.60, only the first 3 visible); expand/collapse moves every card
- *  SIMULTANEOUSLY on one spring per property (x k=380 z=0.92, y/scale k=300 z=0.9,
- *  shade/alpha k=300 z=1.0) — no per-card stagger; deeper cards only look later
- *  because they travel further. A new card springs in from y+18 / alpha 0 while the
- *  rest push down one slot; a swiped card exits left while the cards below close up
- *  under it; clear-all sinks every card 10 px, scales x0.92 and fades, bottom-up
- *  40 ms apart. Clock and wallpaper stay still. Card size, colours and text are unchanged. */
+ *  expand 0 = stack at the bottom, 1 = scrollable list. */
 class LockCardsView(ctx: Context) : View(ctx) {
     var items: List<NItem> = emptyList()
-        set(v) {
-            val hadItems = field.isNotEmpty()
-            val newList = v.take(12)
-            val newKeys = newList.map { it.key }.toSet()
-            anims.keys.retainAll(newKeys)
-            field = newList
-            for (i in newList.indices) {
-                val key = newList[i].key
-                if (key !in anims) {
-                    val ty = targetTop(i); val ts = targetScale(i)
-                    val tsh = targetShade(i); val ta = targetAlpha(i)
-                    anims[key] = if (hadItems) {
-                        // New card arrives: mounts 18 px below its slot, fully
-                        // transparent, and springs in; the rest push down one slot.
-                        CardAnim(Spring1(ty + 18f), Spring1(ts), Spring1(tsh), Spring1(0f), Spring1(0f))
-                    } else {
-                        // First layout: appear exactly at rest, no intro animation.
-                        CardAnim(Spring1(ty), Spring1(ts), Spring1(tsh), Spring1(ta), Spring1(0f))
-                    }
-                }
-            }
-            clampScroll()
-            postFrame()
-            invalidate()
-        }
+        set(v) { field = v.take(12); offX = FloatArray(12); alp = FloatArray(12) { 1f }; clampScroll(); invalidate() }
     var expand = 0f
-        set(v) { field = v.coerceIn(0f, 1f); postFrame(); invalidate() }
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
     var scroll = 0f
-        set(v) { field = v; clampScroll(); snapYToTargets(); invalidate() }
+        set(v) { field = v; clampScroll(); invalidate() }
     var torchOn = false
         set(v) { field = v; invalidate() }
-    private val cw = 648f; private val ch = 116f; private val gap = 8f; private val baseBottom = 1336f
+    private var offX = FloatArray(12)
+    private var alp = FloatArray(12) { 1f }
+    private val cw = 648f; private val ch = 116f; private val gap = 14f; private val baseBottom = 1336f
     private val listTop = 330f
-    private val peek = 9f
-    private val collapsedScale = floatArrayOf(1f, 0.94f, 0.88f)
-    private val collapsedShade = floatArrayOf(0f, 0.35f, 0.60f)
     private val inP = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
     private val atop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -198,138 +143,6 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private val btnR = RectF(574f, 1420f, 674f, 1520f)
     private val clearAll = RectF(500f, 215f, 680f, 275f)
 
-    // ---- iOS stack animation: one spring per property per card ----
-    // Sanyam replica model: explicit integration a = k*(target-x) - 2*z*sqrt(k)*v,
-    // 4 substeps per frame; springs stop when within epsilon and velocity is ~0.
-    // x: k=380 z=0.92; y/scale: k=300 z=0.9; shade/alpha: k=300 z=1.0 (no overshoot).
-    private class Spring1(var x: Float, var v: Float = 0f) {
-        fun step(target: Float, k: Float, zeta: Float, dt: Float) {
-            val h = dt / 4f
-            val c = 2f * zeta * Math.sqrt(k.toDouble()).toFloat()
-            repeat(4) {
-                val a = k * (target - x) - c * v
-                v += a * h
-                x += v * h
-            }
-        }
-        fun settled(target: Float, eps: Float, vEps: Float) =
-            Math.abs(target - x) < eps && Math.abs(v) < vEps
-    }
-
-    private class CardAnim(
-        val y: Spring1, val scale: Spring1, val shade: Spring1, val alpha: Spring1, val x: Spring1
-    ) {
-        var dragging = false
-        val dragAl = Spring1(1f)
-        fun settled(i: Int, view: LockCardsView): Boolean {
-            if (dragging) return false
-            return x.settled(0f, 0.5f, 20f)
-                && y.settled(view.targetTop(i), 0.5f, 20f)
-                && scale.settled(view.targetScale(i), 0.002f, 0.05f)
-                && shade.settled(view.targetShade(i), 0.005f, 0.05f)
-                && alpha.settled(view.targetAlpha(i), 0.005f, 0.05f)
-                && dragAl.settled(1f, 0.005f, 0.05f)
-        }
-    }
-
-    /** A card that left the list but is still animating out (swipe dismiss / clear-all). */
-    private class Ghost(
-        val item: NItem,
-        val y: Spring1, val scale: Spring1, val shade: Spring1, val alpha: Spring1, val x: Spring1,
-        val exitX: Float, val exitY: Float, val exitScale: Float,
-        val kx: Float, val ky: Float, val kScale: Float, val kAlpha: Float,
-        val startAt: Long
-    )
-
-    private val anims = HashMap<String, CardAnim>()
-    private val ghosts = ArrayList<Ghost>()
-    private var clearAllDone: (() -> Unit)? = null
-
-    private val choreographer = android.view.Choreographer.getInstance()
-    private var frameRunning = false
-    private var lastNs = 0L
-    private val frameCb = android.view.Choreographer.FrameCallback { now ->
-        frameRunning = false
-        val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-        lastNs = now
-        stepAll(dt)
-        invalidate()
-        if (needsFrames()) postFrame()
-    }
-    private fun postFrame() {
-        if (!frameRunning) { frameRunning = true; choreographer.postFrameCallback(frameCb) }
-    }
-    private fun needsFrames(): Boolean {
-        if (ghosts.isNotEmpty()) return true
-        for (i in items.indices) {
-            val a = anims[items[i].key] ?: return true
-            if (!a.settled(i, this)) return true
-        }
-        return false
-    }
-
-    private fun stepAll(dt: Float) {
-        val now = android.os.SystemClock.uptimeMillis()
-        for (i in items.indices) {
-            val a = anims[items[i].key] ?: continue
-            if (!a.dragging) a.x.step(0f, 380f, 0.92f, dt)
-            if (!a.dragging) a.dragAl.step(1f, 300f, 1f, dt)
-            a.y.step(targetTop(i), 300f, 0.9f, dt)
-            a.scale.step(targetScale(i), 300f, 0.9f, dt)
-            a.shade.step(targetShade(i), 300f, 1f, dt)
-            a.alpha.step(targetAlpha(i), 300f, 1f, dt)
-        }
-        val git = ghosts.iterator()
-        while (git.hasNext()) {
-            val g = git.next()
-            if (now < g.startAt) continue
-            g.x.step(g.exitX, g.kx, 1f, dt)
-            g.y.step(g.exitY, g.ky, 1f, dt)
-            g.scale.step(g.exitScale, g.kScale, 1f, dt)
-            g.shade.step(0f, 300f, 1f, dt)
-            g.alpha.step(0f, g.kAlpha, 1f, dt)
-            if (g.alpha.x <= 0.02f) git.remove()
-        }
-        if (ghosts.isEmpty()) {
-            val cb = clearAllDone
-            if (cb != null) { clearAllDone = null; cb() }
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        if (frameRunning) { choreographer.removeFrameCallback(frameCb); frameRunning = false }
-        super.onDetachedFromWindow()
-    }
-
-    /** Scrolling must track the finger 1:1, so the y springs snap to the new slots. */
-    private fun snapYToTargets() {
-        for (i in items.indices) {
-            val a = anims[items[i].key] ?: continue
-            a.y.x = targetTop(i); a.y.v = 0f
-        }
-    }
-
-    /** iOS stack targets. Collapsed: front card + 2 peeking, 9 px per depth, scale
-     *  1.00/0.94/0.88, shade 0/0.35/0.60, only the first 3 visible. Expanded: full-size
-     *  list, 8 px gap, fixed top. Every card springs to its target at the same time —
-     *  NO per-card stagger; the apparent stagger is emergent because deeper cards
-     *  travel further. */
-    private fun collapsedTop(i: Int): Float = baseBottom - ch + Math.min(i, 2) * peek
-    private fun expandedTop(i: Int): Float = listTop + i * (ch + gap) - scroll
-    fun targetTop(i: Int): Float {
-        val ct = collapsedTop(i); val et = expandedTop(i)
-        return ct + (et - ct) * expand
-    }
-    fun targetScale(i: Int): Float {
-        val cs = collapsedScale[Math.min(i, 2)]
-        return cs + (1f - cs) * expand
-    }
-    fun targetShade(i: Int): Float = collapsedShade[Math.min(i, 2)] * (1f - expand)
-    fun targetAlpha(i: Int): Float {
-        val ca = if (i < 3) 1f else 0f
-        return ca + (1f - ca) * expand
-    }
-
     private fun maxScroll() = Math.max(0f, listTop + items.size * (ch + gap) - 1400f)
     private fun clampScroll() { if (scroll > maxScroll()) scroll = maxScroll(); if (scroll < 0f) scroll = 0f }
     fun maxScrollPx() = maxScroll() * LockDesign.scale(width, height)
@@ -337,12 +150,17 @@ class LockCardsView(ctx: Context) : View(ctx) {
 
     private fun rectFor(i: Int): RectF {
         val x = (LockDesign.W - cw) / 2f
-        val t = anims[items[i].key]?.y?.x ?: targetTop(i)
+        val vis = Math.min(items.size, 3)
+        val slot = Math.min(i, vis - 1)
+        val ct = baseBottom - (vis - slot) * (ch + gap) + gap
+        val et = listTop + i * (ch + gap) - scroll
+        val t = ct + (et - ct) * expand
         return RectF(x, t, x + cw, t + ch)
     }
     private fun alphaFor(i: Int): Float {
-        val a = anims[items[i].key] ?: return targetAlpha(i)
-        return (a.alpha.x * a.dragAl.x).coerceIn(0f, 1f)
+        val vis = Math.min(items.size, 3)
+        val base = if (i >= vis) expand else 1f
+        return base * alp[i]
     }
     private fun toDesign(px: Float, py: Float): FloatArray {
         val s = LockDesign.scale(width, height)
@@ -351,15 +169,6 @@ class LockCardsView(ctx: Context) : View(ctx) {
     fun cardAt(px: Float, py: Float): Int {
         val p = toDesign(px, py)
         if (expand > 0.5f && p[1] < 290f) return -1
-        if (expand < 0.5f) {
-            // Collapsed iOS stack: the whole visible stack (front card + peeks) is one
-            // tap target — it acts as the front card (swipe up expands, swipe left
-            // dismisses the top notification, tap opens it).
-            for (i in 0 until Math.min(items.size, 3)) {
-                if (alphaFor(i) >= 0.3f && rectFor(i).contains(p[0], p[1])) return 0
-            }
-            return -1
-        }
         for (i in items.indices.reversed()) { if (alphaFor(i) < 0.3f) continue; if (rectFor(i).contains(p[0], p[1])) return i }
         return -1
     }
@@ -376,87 +185,31 @@ class LockCardsView(ctx: Context) : View(ctx) {
     fun itemAt(i: Int): NItem? = items.getOrNull(i)
     fun designScale() = LockDesign.scale(width, height)
 
-    /** iOS swipe: drag tracks the finger 1:1 to the left; a right pull is resisted
-     *  x0.2 and does not fade. While pulled left the card fades 1 -> 0.25. */
     fun setDrag(i: Int, dxScreen: Float) {
         if (i !in items.indices) return
-        val a = anims[items[i].key] ?: return
         val s = LockDesign.scale(width, height)
-        val dx = dxScreen / s
-        a.dragging = true
-        if (dx < 0f) {
-            a.x.x = dx; a.x.v = 0f
-            a.dragAl.x = 1f - 0.75f * (-dx / (cw * 0.8f)).coerceIn(0f, 1f); a.dragAl.v = 0f
-        } else {
-            a.x.x = dx * 0.2f; a.x.v = 0f
-            a.dragAl.x = 1f; a.dragAl.v = 0f
-        }
+        offX[i] = Math.max(0f, dxScreen) / s
+        alp[i] = (1f - offX[i] / (cw * 0.9f)).coerceIn(0.15f, 1f)
         invalidate()
     }
 
-    /** Design-px horizontal offset of a dragged card (negative = pulled left). */
-    fun dragDx(i: Int): Float {
-        if (i !in items.indices) return 0f
-        return anims[items[i].key]?.x?.x ?: 0f
-    }
-    fun cardWidth() = cw
-
-    fun release(i: Int, dismiss: Boolean, vxDesign: Float, onGone: () -> Unit) {
+    fun release(i: Int, dismiss: Boolean, onGone: () -> Unit) {
         if (i !in items.indices) return
-        val item = items[i]
-        val a = anims[item.key] ?: return
-        a.dragging = false
-        if (!dismiss) {
-            // Spring back: x -> 0 and the fade reverses with it (dragAl spring).
-            postFrame()
-            invalidate()
-            return
+        val from = offX[i]; val a0 = alp[i]
+        val to = if (dismiss) LockDesign.W else 0f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (dismiss) 180L else 160L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                if (i < offX.size) { offX[i] = from + (to - from) * f; alp[i] = if (dismiss) a0 * (1f - f) else a0 + (1f - a0) * f }
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { if (dismiss) onGone() }
+            })
+            start()
         }
-        // iOS dismiss: the card leaves the layout NOW, so the cards below close up
-        // while it is still fading out. Exit velocity is the release velocity, at
-        // least -600 px/s leftwards (default -900); it travels 140 px further left,
-        // fading to 0 on exit springs (x k=260, y/scale k=200, alpha k=300, z=1.0).
-        val exitVel = if (vxDesign < -600f) vxDesign else -900f
-        ghosts.add(Ghost(
-            item = item,
-            y = Spring1(a.y.x), scale = Spring1(a.scale.x), shade = Spring1(a.shade.x),
-            alpha = Spring1(a.alpha.x * a.dragAl.x), x = Spring1(a.x.x, exitVel),
-            exitX = a.x.x - 140f, exitY = a.y.x, exitScale = a.scale.x,
-            kx = 260f, ky = 200f, kScale = 200f, kAlpha = 300f,
-            startAt = android.os.SystemClock.uptimeMillis()
-        ))
-        anims.remove(item.key)
-        items = items.filterIndexed { idx, _ -> idx != i }
-        clampScroll()
-        onGone()
-        postFrame()
-        invalidate()
-    }
-
-    /** iOS clear-all: every card sinks 10 px, scales x0.92 and fades, staggered
-     *  bottom-up 40 ms per card; the group only closes once the last card is gone. */
-    fun clearAll(onDone: () -> Unit) {
-        val n = items.size
-        if (n == 0) { onDone(); return }
-        val now = android.os.SystemClock.uptimeMillis()
-        for (i in items.indices) {
-            val it = items[i]
-            val a = anims[it.key] ?: continue
-            ghosts.add(Ghost(
-                item = it,
-                y = Spring1(a.y.x), scale = Spring1(a.scale.x), shade = Spring1(a.shade.x),
-                alpha = Spring1(a.alpha.x * a.dragAl.x), x = Spring1(a.x.x),
-                exitX = a.x.x, exitY = a.y.x - 10f, exitScale = a.scale.x * 0.92f,
-                kx = 200f, ky = 200f, kScale = 200f, kAlpha = 160f,
-                startAt = now + (n - 1 - i) * 40L
-            ))
-        }
-        anims.clear()
-        clearAllDone = onDone
-        items = emptyList()
-        clampScroll()
-        postFrame()
-        invalidate()
     }
 
     private fun ago(t: Long): String {
@@ -505,67 +258,40 @@ class LockCardsView(ctx: Context) : View(ctx) {
                 c.drawText("+${items.size - 3} more", LockDesign.W / 2f, 1382f, pillT)
             }
         }
-        // header of the expanded list: fades in from opacity 0, rising from +12 px
-        // below its final position, on a critically damped spring (via expand).
+        // header of the expanded list
         if (expand > 0.05f) {
             val a = (expand * 255).toInt()
-            val hy = 12f * (1f - expand)
             head.alpha = a
-            c.drawText("Notifications", 40f, 255f + hy, head)
-            val cr = RectF(clearAll); cr.offset(0f, hy)
-            glassRR(c, cr, 30f, a, blur)
+            c.drawText("Notifications", 40f, 255f, head)
+            glassRR(c, clearAll, 30f, a, blur)
             pillT.alpha = a
-            c.drawText("Clear all", cr.centerX(), cr.centerY() + 9f, pillT)
+            c.drawText("Clear all", clearAll.centerX(), clearAll.centerY() + 9f, pillT)
         }
         c.save()
         if (expand > 0f) c.clipRect(0f, 290f * expand, LockDesign.W, LockDesign.H)
-        val cx = (LockDesign.W - cw) / 2f
         for (i in items.indices) {
-            val it = items[i]
-            val a = anims[it.key] ?: continue
-            val r = RectF(cx, a.y.x, cx + cw, a.y.x + ch)
+            val it = items[i]; val r = rectFor(i)
             if (r.bottom < 0f || r.top > LockDesign.H) continue
-            val al = (a.alpha.x * a.dragAl.x).coerceIn(0f, 1f)
+            val al = alphaFor(i)
             if (al <= 0.01f) continue
-            drawCard(c, it, r, a.scale.x, al, a.shade.x, a.x.x, blur)
-        }
-        val nowMs = android.os.SystemClock.uptimeMillis()
-        for (g in ghosts) {
-            if (nowMs < g.startAt) continue
-            val r = RectF(cx, g.y.x, cx + cw, g.y.x + ch)
-            val al = g.alpha.x.coerceIn(0f, 1f)
-            if (al <= 0.01f) continue
-            drawCard(c, g.item, r, g.scale.x, al, g.shade.x, g.x.x, blur)
+            c.save(); c.translate(offX[i], 0f)
+            val a = (al * 255).toInt()
+            glassRR(c, r, 42f, a, blur)
+            val sc2 = c.saveLayerAlpha(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4, a)
+            val ic = it.icon
+            val ir = RectF(r.left + 24, r.top + (ch - 62) / 2f, r.left + 24 + 62, r.top + (ch - 62) / 2f + 62)
+            if (ic != null) c.drawBitmap(ic, null, ir, ip) else c.drawRoundRect(ir, 16f, 16f, bar)
+            val tx = ir.right + 20f
+            val maxW = r.right - 24f - tx - 130f
+            val ttl = (if (it.title.isNotBlank()) it.title else it.app)
+            c.drawText(TextUtils.ellipsize(ttl, title, maxW, TextUtils.TruncateAt.END).toString(), tx, r.top + 48f, title)
+            val bw = r.right - 24f - tx
+            c.drawText(TextUtils.ellipsize(if (it.text.isNotBlank()) it.text else it.app, body, bw, TextUtils.TruncateAt.END).toString(), tx, r.top + 88f, body)
+            c.drawText(ago(it.time), r.right - 26f, r.top + 40f, meta)
+            c.restoreToCount(sc2)
+            c.restore()
         }
         c.restore()
-        c.restore()
-    }
-
-    private val shadeP = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    /** Draws one notification card at its animated rect/scale/alpha, with the iOS
-     *  depth shade (a black overlay on the cards peeking under the front one). */
-    private fun drawCard(c: Canvas, it: NItem, r: RectF, sc: Float, al: Float, shade: Float, offX: Float, blur: Bitmap?) {
-        c.save(); c.translate(offX, 0f)
-        if (sc != 1f) { c.translate(r.centerX(), r.centerY()); c.scale(sc, sc); c.translate(-r.centerX(), -r.centerY()) }
-        val a = (al * 255).toInt()
-        glassRR(c, r, 42f, a, blur)
-        val sc2 = c.saveLayerAlpha(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4, a)
-        val ic = it.icon
-        val ir = RectF(r.left + 24, r.top + (ch - 62) / 2f, r.left + 24 + 62, r.top + (ch - 62) / 2f + 62)
-        if (ic != null) c.drawBitmap(ic, null, ir, ip) else c.drawRoundRect(ir, 16f, 16f, bar)
-        val tx = ir.right + 20f
-        val maxW = r.right - 24f - tx - 130f
-        val ttl = (if (it.title.isNotBlank()) it.title else it.app)
-        c.drawText(TextUtils.ellipsize(ttl, title, maxW, TextUtils.TruncateAt.END).toString(), tx, r.top + 48f, title)
-        val bw = r.right - 24f - tx
-        c.drawText(TextUtils.ellipsize(if (it.text.isNotBlank()) it.text else it.app, body, bw, TextUtils.TruncateAt.END).toString(), tx, r.top + 88f, body)
-        c.drawText(ago(it.time), r.right - 26f, r.top + 40f, meta)
-        c.restoreToCount(sc2)
-        if (shade > 0.005f) {
-            shadeP.color = Color.argb((shade * al * 255).toInt().coerceIn(0, 255), 0, 0, 0)
-            c.drawRoundRect(r, 42f, 42f, shadeP)
-        }
         c.restore()
     }
 }

@@ -294,7 +294,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun animExpand(to: Boolean) {
         val from = cards.expand
         ValueAnimator.ofFloat(from, if (to) 1f else 0f).apply {
-            duration = 380; interpolator = IosSpringInterpolator()
+            duration = 320; interpolator = DecelerateInterpolator(1.6f)
             addUpdateListener { applyExpand(it.animatedValue as Float) }
             start()
         }
@@ -361,7 +361,7 @@ class LockActivity : Activity(), SensorEventListener {
                 if (mode == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
                     val e = cards.expand > 0.5f
                     if (hitMusic != 0) hitMusic = 0
-                    mode = if (Math.abs(dx) > Math.abs(dy)) { if (hitCard >= 0 && dx < 0) 1 else 9 }
+                    mode = if (Math.abs(dx) > Math.abs(dy)) { if (hitCard >= 0 && dx > 0) 1 else 9 }
                     else if (dy < 0) {
                         if (e) { if (downY > H * 0.93f) 2 else 4 }
                         else if (hitCard >= 0 && cards.canExpand()) 3 else 2
@@ -378,17 +378,12 @@ class LockActivity : Activity(), SensorEventListener {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 vt?.addMovement(ev); vt?.computeCurrentVelocity(1000)
                 val vy = vt?.yVelocity ?: 0f
-                val dy = ev.y - downY
+                val dx = ev.x - downX; val dy = ev.y - downY
                 val up = ev.actionMasked == MotionEvent.ACTION_UP
                 when (mode) {
                     0 -> if (up) tap(ev.x, ev.y)
-                    1 -> { val k = hitCard; val key = cards.keyAt(k)
-                        // iOS dismiss rule: commit past 35% of the card width, or a
-                        // left flick faster than 600 px/s with more than 16 px pulled.
-                        val vx = (vt?.xVelocity ?: 0f) / cards.designScale()
-                        val pulled = -cards.dragDx(k)
-                        val go = pulled > cards.cardWidth() * 0.35f || (vx < -600f && pulled > 16f)
-                        cards.release(k, go, vx) { if (key != null) { dismissed.add(key); MediaListener.dismiss(key); cards.items = visibleItems(); if (cards.items.size < 2 && cards.expand > 0.5f) animExpand(false) } } }
+                    1 -> { val k = hitCard; val key = cards.keyAt(k); val go = dx > ev.x.let { stage.width * 0.3f } || (vt?.xVelocity ?: 0f) > 1400f
+                        cards.release(k, go) { if (key != null) { dismissed.add(key); MediaListener.dismiss(key); cards.items = visibleItems(); if (cards.items.size < 2 && cards.expand > 0.5f) animExpand(false) } } }
                     2 -> { val d = -dy; if (d > H * 0.22f || vy < -1500f) unlock(null) else {
                         stage.animate().translationY(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start() } }
                     3 -> animExpand(cards.expand > 0.4f || vy < -1200f)
@@ -409,15 +404,7 @@ class LockActivity : Activity(), SensorEventListener {
 
     private fun tap(x: Float, y: Float) {
         if (hitMusic != 0) { when (hitMusic) { 1 -> musicV.playPause(); 2 -> musicV.next(); else -> animMusic(true) }; hitMusic = 0; return }
-        if (hitClear) {
-            val keys = cards.items.map { it.key }
-            for (k in keys) { dismissed.add(k); MediaListener.dismiss(k) }
-            // iOS clear-all: cards sink, shrink and fade bottom-up; the group only
-            // closes once the last card is gone.
-            cards.clearAll { animExpand(false) }
-            cards.items = visibleItems()
-            return
-        }
+        if (hitClear) { val keys = cards.items.map { it.key }; for (k in keys) { dismissed.add(k); MediaListener.dismiss(k) }; cards.items = visibleItems(); animExpand(false); return }
         if (hitBtn == 0) { toggleTorch(); return }
         if (hitBtn == 1) { unlock { try { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Throwable) {} }; return }
         if (hitCard >= 0) {
