@@ -124,7 +124,7 @@ object LockSetup {
 class LockActivity : Activity(), SensorEventListener {
     companion object { @Volatile var alive = false }
     private lateinit var stage: FrameLayout
-    private lateinit var clock: LockClockView
+    private lateinit var clock: LiquidGlassClockView  // Changed to LiquidGlassClockView
     private lateinit var dateV: LockClockView
     private lateinit var batV: LockBatteryView
     private lateinit var musicV: LockMusicView
@@ -172,7 +172,7 @@ class LockActivity : Activity(), SensorEventListener {
         LockAssets.load(this)
         stage = FrameLayout(this)
         photoV = LockPhotoView(this); stage.addView(photoV)
-        clock = LockClockView(this).also { stage.addView(it) }
+        clock = LiquidGlassClockView(this).also { stage.addView(it) }
         dateV = LockClockView(this, true)
         figure = LockFigureView(this).also { stage.addView(it) }
         stage.addView(dateV)
@@ -203,7 +203,9 @@ class LockActivity : Activity(), SensorEventListener {
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
+        for (v in listOf<View>(photoV, dateV, batV, figure, cards, musicV)) { v.animate().cancel(); v.animate().setStartDelay(0) }
+        clock.reset()  // Reset liquid glass clock animation
+        entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
         cards.expand = 0f; cards.scroll = 0f; applyExpand(0f); unlocking = false
     }
 
@@ -222,7 +224,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
@@ -236,15 +238,14 @@ class LockActivity : Activity(), SensorEventListener {
         val dp = resources.displayMetrics.density
         val H = stage.height.toFloat().let { if (it <= 0f) resources.displayMetrics.heightPixels.toFloat() else it }
         layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f
+        photoV.alpha = 1f; figure.alpha = 1f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f
+        // New liquid glass clock handles its own entrance animation
+        clock.startEntrance()
         musicV.start(); batV.start()
         LockService.hideShield(40)
-        entOff = 36f * dp; clock.translationY = py + entOff
+        entOff = 36f * dp
         dateV.translationY = 16f * dp; cards.translationY = H * 0.18f
         val ease = DecelerateInterpolator(2f)
-        clock.animate().alpha(1f).setStartDelay(0).setDuration(375).setInterpolator(ease).start()
-        ValueAnimator.ofFloat(36f * dp, 0f).apply { startDelay = 0; duration = 375; interpolator = ease
-            addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
         dateV.animate().alpha(1f).translationY(0f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         batV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         musicV.animate().alpha(1f).setStartDelay(330).setDuration(300).setInterpolator(ease).start()
@@ -267,7 +268,10 @@ class LockActivity : Activity(), SensorEventListener {
         val tx = (-e.values[0] / 9.8f).coerceIn(-0.8f, 0.8f) * 34f * dp
         val ty = ((e.values[1] / 9.8f) - 0.75f).coerceIn(-0.6f, 0.6f) * 24f * dp
         px += (tx - px) * 0.18f; py += (ty - py) * 0.18f
-        if (cards.expand < 0.05f) { clock.translationX = px; clock.translationY = py + entOff }
+        if (cards.expand < 0.05f) {
+            clock.translationX = px
+            clock.translationY = py + entOff
+        }
     }
 
     override fun onDestroy() {
@@ -283,13 +287,13 @@ class LockActivity : Activity(), SensorEventListener {
         cards.expand = e
         dim.alpha = e * 0.6f
         val dp = resources.displayMetrics.density
-        clock.pivotX = clock.width / 2f; clock.pivotY = clock.height * 0.15f
-        clock.scaleX = 1f - 0.5f * e; clock.scaleY = clock.scaleX
+        // Animate liquid glass clock during expand
         clock.alpha = 1f - 0.2f * e
+        clock.scaleX = 1f - 0.3f * e; clock.scaleY = clock.scaleX
+        clock.translationY = -30f * dp * e
         dateV.alpha = 1f - e
         batV.alpha = 1f - e
         musicV.fade = 1f - e; musicV.invalidate()
-        if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
     }
     private fun animExpand(to: Boolean) {
         val from = cards.expand
