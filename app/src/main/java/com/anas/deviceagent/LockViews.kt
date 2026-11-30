@@ -32,8 +32,8 @@ class SpringInterpolator : Interpolator {
         // Using a spring physics approximation
         if (t <= 0f) return 0f
         if (t >= 1f) return 1f
-        val overshoot = 1.15f
-        return 1f - Math.pow(2f, -10f * t).toFloat() * Math.sin((t - overshoot / 4f) * (2f * Math.PI) / overshoot).toFloat()
+        val overshoot = 1.15
+        return 1f - Math.pow(2.0, -10.0 * t).toFloat() * Math.sin((t - overshoot / 4.0) * (2.0 * Math.PI) / overshoot).toFloat()
     }
 }
 
@@ -421,11 +421,11 @@ class LiquidGlassClockView(ctx: Context) : View(ctx) {
         )
 
         // Draw time text
-        val timeBaseline = pillBounds.centerY() - (datePaint.descent - datePaint.ascent) / 2f - 6f
+        val timeBaseline = pillBounds.centerY() - (datePaint.fontMetrics.descent - datePaint.fontMetrics.ascent) / 2f - 6f
         canvas.drawText(timeText(), pillBounds.centerX(), timeBaseline, timePaint)
 
         // Draw date text
-        val dateBaseline = pillBounds.centerY() + (timePaint.descent - timePaint.ascent) / 2f + 10f
+        val dateBaseline = pillBounds.centerY() + (timePaint.fontMetrics.descent - timePaint.fontMetrics.ascent) / 2f + 10f
         canvas.drawText(dateText(), pillBounds.centerX(), dateBaseline, datePaint)
 
         canvas.restore()
@@ -476,6 +476,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private val ico = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 245, 247, 250) }
     private val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255); textSize = 24f; textAlign = Paint.Align.CENTER }
     private val dst = RectF(0f, 0f, LockDesign.W, LockDesign.H)
+    private val inPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
     // Buttons - updated to liquid glass style (22px radius)
     private val btnL = RectF(36f, 1420f, 108f, 1492f)  // 72x72, 22px radius
     private val btnR = RectF(612f, 1420f, 684f, 1492f) // 72x72, 22px radius
@@ -666,7 +667,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
             val appText = item.app
             val titleText = if (item.title.isNotBlank()) item.title else item.app
             val bodyText = if (item.text.isNotBlank()) item.text else item.app
-            val timeText = ago(item.time)
+            val timeTextStr = ago(item.time)
 
             val maxContentWidth = contentRight - contentLeft - 10f
 
@@ -689,7 +690,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
             )
 
             // Time (right aligned)
-            canvas.drawText(timeText, timeRight - metaPaint.measureText(timeText), rect.top + 32f * scale, metaPaint)
+            canvas.drawText(timeTextStr, timeRight - metaPaint.measureText(timeTextStr), rect.top + 32f * scale, metaPaint)
         }
     }
 
