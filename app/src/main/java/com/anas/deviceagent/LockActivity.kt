@@ -294,7 +294,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun animExpand(to: Boolean) {
         val from = cards.expand
         ValueAnimator.ofFloat(from, if (to) 1f else 0f).apply {
-            duration = 320; interpolator = DecelerateInterpolator(1.6f)
+            duration = 380; interpolator = IosSpringInterpolator()
             addUpdateListener { applyExpand(it.animatedValue as Float) }
             start()
         }

@@ -18,7 +18,6 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,6 +40,29 @@ class LockPhotoView(ctx: Context) : View(ctx) {
         val b = LockAssets.photo ?: run { c.drawColor(Color.BLACK); return }
         c.save(); LockDesign.apply(c, width, height); c.drawBitmap(b, 0f, 0f, p); c.restore()
     }
+}
+
+/** iOS-style spring, critically damped: snappy, no overshoot, ~99% settled by the end
+ *  of a 350-400ms run. x(t) = 1 - (1 + w*t) * e^(-w*t). */
+object IosSpring {
+    private const val W = 9f
+    fun ease(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        val wt = W * x
+        return 1f - (1f + wt) * Math.exp(-wt.toDouble()).toFloat()
+    }
+    fun easeOutCubic(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        val r = 1f - x
+        return 1f - r * r * r
+    }
+}
+
+/** TimeInterpolator backed by the iOS spring curve, for ValueAnimators. */
+class IosSpringInterpolator : android.animation.TimeInterpolator {
+    override fun getInterpolation(input: Float): Float = IosSpring.ease(input)
 }
 
 /** His outline glow and the cut-out. */
@@ -109,14 +131,29 @@ class LockClockView(ctx: Context, private val dateOnly: Boolean = false) : View(
 }
 
 /** Glass notification cards, torch and camera buttons. The drawer motion moves the whole view, so it costs nothing per frame.
- *  expand 0 = stack at the bottom, 1 = scrollable list. */
+ *  expand 0 = stack at the bottom, 1 = scrollable list.
+ *  The stack fans out / folds back iOS-style: top card first, each card below follows with
+ *  a small stagger on an overshoot-free spring, with a slight scale lift mid-flight; a new
+ *  card slides in from the top while the stack pushes down, and after a dismiss the cards
+ *  below slide up to fill the gap. Rest layout, colours and sizes are unchanged. */
 class LockCardsView(ctx: Context) : View(ctx) {
     var items: List<NItem> = emptyList()
-        set(v) { field = v.take(12); offX = FloatArray(12); alp = FloatArray(12) { 1f }; clampScroll(); invalidate() }
+        set(v) {
+            val old = field
+            val oldTops = HashMap<String, Float>()
+            val oldAlphas = HashMap<String, Float>()
+            for (i in old.indices) {
+                oldTops[old[i].key] = rectFor(i).top + (settleDy[old[i].key] ?: 0f)
+                oldAlphas[old[i].key] = alphaFor(i) * (settleAl[old[i].key] ?: 1f)
+            }
+            field = v.take(12); offX = FloatArray(12); alp = FloatArray(12) { 1f }; clampScroll()
+            startSettle(oldTops, oldAlphas)
+            invalidate()
+        }
     var expand = 0f
-        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+        set(v) { field = v.coerceIn(0f, 1f); cancelSettle(); invalidate() }
     var scroll = 0f
-        set(v) { field = v; clampScroll(); invalidate() }
+        set(v) { field = v; clampScroll(); cancelSettle(); invalidate() }
     var torchOn = false
         set(v) { field = v; invalidate() }
     private var offX = FloatArray(12)
@@ -143,6 +180,109 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private val btnR = RectF(574f, 1420f, 674f, 1520f)
     private val clearAll = RectF(500f, 215f, 680f, 275f)
 
+    // ---- iOS stack animation state ----
+    // Settle offsets: added to a card's drawn position/alpha while it glides from where it
+    // was to where it is now (new card arriving, neighbours filling a dismissed card's gap).
+    private var settleAnim: ValueAnimator? = null
+    private val settleFromDy = HashMap<String, Float>()
+    private val settleFromAl = HashMap<String, Float>()
+    private val settleToAl = HashMap<String, Float>()
+    private val settleDy = HashMap<String, Float>()
+    private val settleAl = HashMap<String, Float>()
+
+    private fun cancelSettle() {
+        settleAnim?.cancel(); settleAnim = null
+        settleDy.clear(); settleAl.clear(); settleFromDy.clear(); settleFromAl.clear(); settleToAl.clear()
+    }
+
+    /** Smoothly moves every card from where it was to where it is now: a new card slides
+     *  in from one slot above while the cards below push down, and after a dismiss the
+     *  cards below slide up to fill the gap. Each card follows the one above with a small
+     *  stagger, on the iOS spring. End positions are unchanged. */
+    private fun startSettle(oldTops: Map<String, Float>, oldAlphas: Map<String, Float>) {
+        cancelSettle()
+        if (oldTops.isEmpty() || items.isEmpty()) return
+        var any = false
+        for (i in items.indices) {
+            val key = items[i].key
+            val newTop = rectFor(i).top
+            val newAl = alphaFor(i)
+            val oldTop = oldTops[key]
+            if (oldTop == null) {
+                settleFromDy[key] = -(ch + gap)
+                settleFromAl[key] = 0f
+                settleToAl[key] = newAl
+                any = true
+            } else {
+                val dy = oldTop - newTop
+                val oa = oldAlphas[key] ?: 1f
+                if (Math.abs(dy) > 0.5f || Math.abs(oa - newAl) > 0.01f) {
+                    settleFromDy[key] = dy
+                    settleFromAl[key] = oa
+                    settleToAl[key] = newAl
+                    any = true
+                }
+            }
+        }
+        if (!any) return
+        for ((k, v) in settleFromDy) settleDy[k] = v
+        for ((k, v) in settleFromAl) settleAl[k] = v
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 380L
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                for (i in items.indices) {
+                    val key = items[i].key
+                    val fromDy = settleFromDy[key] ?: continue
+                    // Stagger takes 35% of the run, so even the deepest card is fully
+                    // settled when the animator ends (no snap at the end).
+                    val step = if (items.size > 1) 0.35f / (items.size - 1) else 0f
+                    val pi = ((f - i * step) / 0.65f).coerceIn(0f, 1f)
+                    val e = IosSpring.ease(pi)
+                    settleDy[key] = fromDy * (1f - e)
+                    val fromAl = settleFromAl[key] ?: 1f
+                    val toAl = settleToAl[key] ?: 1f
+                    settleAl[key] = fromAl + (toAl - fromAl) * e
+                }
+                invalidate()
+            }
+        }
+        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: android.animation.Animator) {
+                if (settleAnim === anim) {
+                    settleAnim = null
+                    settleDy.clear(); settleAl.clear(); settleFromDy.clear(); settleFromAl.clear(); settleToAl.clear()
+                    invalidate()
+                }
+            }
+        })
+        settleAnim = anim
+        anim.start()
+    }
+
+    /** Per-card fan-out progress: the top card moves first, each card below follows with a
+     *  small stagger, eased like iOS. 0 and 1 give exactly the old collapsed/expanded layout. */
+    private fun fe(i: Int): Float {
+        val n = items.size
+        if (n <= 1) return expand
+        // Total stagger takes 45% of the expand range, so every card still reaches 1.0
+        // at full expand no matter how many cards are in the stack.
+        val step = 0.45f / (n - 1)
+        val span = 1f - step * (n - 1)
+        return IosSpring.easeOutCubic(((expand - i * step) / span).coerceIn(0f, 1f))
+    }
+
+    /** Transient scale only: 1.0 at both rest states. The top card lifts slightly
+     *  mid-flight; cards fanning in from behind the stack grow from 0.94 to full size. */
+    private fun scaleFor(i: Int): Float {
+        val f = fe(i)
+        val bump = 4f * f * (1f - f)
+        return if (i == 0) 1f + 0.02f * bump
+        else if (i >= 3) (0.94f + 0.06f * f) * (1f + 0.015f * bump)
+        else 1f + 0.015f * bump
+    }
+
     private fun maxScroll() = Math.max(0f, listTop + items.size * (ch + gap) - 1400f)
     private fun clampScroll() { if (scroll > maxScroll()) scroll = maxScroll(); if (scroll < 0f) scroll = 0f }
     fun maxScrollPx() = maxScroll() * LockDesign.scale(width, height)
@@ -154,12 +294,12 @@ class LockCardsView(ctx: Context) : View(ctx) {
         val slot = Math.min(i, vis - 1)
         val ct = baseBottom - (vis - slot) * (ch + gap) + gap
         val et = listTop + i * (ch + gap) - scroll
-        val t = ct + (et - ct) * expand
+        val t = ct + (et - ct) * fe(i)
         return RectF(x, t, x + cw, t + ch)
     }
     private fun alphaFor(i: Int): Float {
         val vis = Math.min(items.size, 3)
-        val base = if (i >= vis) expand else 1f
+        val base = if (i >= vis) fe(i) else 1f
         return base * alp[i]
     }
     private fun toDesign(px: Float, py: Float): FloatArray {
@@ -198,8 +338,8 @@ class LockCardsView(ctx: Context) : View(ctx) {
         val from = offX[i]; val a0 = alp[i]
         val to = if (dismiss) LockDesign.W else 0f
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = if (dismiss) 180L else 160L
-            interpolator = DecelerateInterpolator()
+            duration = 300L
+            interpolator = IosSpringInterpolator()
             addUpdateListener {
                 val f = it.animatedValue as Float
                 if (i < offX.size) { offX[i] = from + (to - from) * f; alp[i] = if (dismiss) a0 * (1f - f) else a0 + (1f - a0) * f }
@@ -271,10 +411,15 @@ class LockCardsView(ctx: Context) : View(ctx) {
         if (expand > 0f) c.clipRect(0f, 290f * expand, LockDesign.W, LockDesign.H)
         for (i in items.indices) {
             val it = items[i]; val r = rectFor(i)
+            r.offset(0f, settleDy[it.key] ?: 0f)
             if (r.bottom < 0f || r.top > LockDesign.H) continue
-            val al = alphaFor(i)
+            // While settling, the card's alpha is the settle value itself (it already
+            // carries the old -> new fade); otherwise it is the plain expand/drag alpha.
+            val al = settleAl[it.key] ?: alphaFor(i)
             if (al <= 0.01f) continue
             c.save(); c.translate(offX[i], 0f)
+            val sc = scaleFor(i)
+            if (sc != 1f) { c.translate(r.centerX(), r.centerY()); c.scale(sc, sc); c.translate(-r.centerX(), -r.centerY()) }
             val a = (al * 255).toInt()
             glassRR(c, r, 42f, a, blur)
             val sc2 = c.saveLayerAlpha(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4, a)
