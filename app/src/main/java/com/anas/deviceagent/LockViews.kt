@@ -659,10 +659,10 @@ class LockCardsView(ctx: Context) : View(ctx) {
         // Draw notification content
         val textAlpha = (alpha * entranceProgress).toInt()
         if (textAlpha > 0) {
-            val appPaint = TextPaint().apply { this.set(title); alpha = textAlpha }
-            val titlePaint = TextPaint().apply { this.set(title); alpha = textAlpha }
-            val bodyPaint = TextPaint().apply { this.set(body); alpha = textAlpha }
-            val metaPaint = TextPaint().apply { this.set(meta); alpha = textAlpha }
+            val appPaint = TextPaint(title).apply { setAlpha(textAlpha) }
+            val titlePaint = TextPaint(title).apply { setAlpha(textAlpha) }
+            val bodyPaint = TextPaint(body).apply { setAlpha(textAlpha) }
+            val metaPaint = TextPaint(meta).apply { setAlpha(textAlpha) }
 
             val appText = item.app
             val titleText = if (item.title.isNotBlank()) item.title else item.app
