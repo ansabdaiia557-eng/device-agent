@@ -200,7 +200,7 @@ class LockActivity : Activity(), SensorEventListener {
         cards.items = visibleItems()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_ON).also { it.addAction(Intent.ACTION_SCREEN_OFF) })
-        if (!pm.isInteractive) setHidden() else { setHidden(); scheduleEntrance() }
+        if (!pm.isInteractive || AodState.active) setHidden() else { setHidden(); scheduleEntrance() }
         MediaListener.onChange = { h.post { cards.items = visibleItems() } }
     }
 
@@ -212,7 +212,7 @@ class LockActivity : Activity(), SensorEventListener {
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
     override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) { immersive(); if (hidden && !AodState.active) scheduleEntrance() } }
-    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); setIntent(i); cards.items = visibleItems(); val pm = getSystemService(Context.POWER_SERVICE) as PowerManager; if (pm.isInteractive && hidden) scheduleEntrance() }
+    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); setIntent(i); cards.items = visibleItems(); val pm = getSystemService(Context.POWER_SERVICE) as PowerManager; if (pm.isInteractive && hidden && !AodState.active) scheduleEntrance() }
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
@@ -567,16 +567,33 @@ class LockService : android.app.Service() {
     }
     private var reg = false
     private var proxOn = false
+    private val proxH = Handler(Looper.getMainLooper())
+    private var proxNearPending: Runnable? = null
+    private var proxFarPending: Runnable? = null
     private val proxListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent?) {
             val v = e?.values?.firstOrNull() ?: return
             val near = v < (e.sensor?.maximumRange ?: 5f)
+            // Hysteresis: act only on a sustained reading, so sensor flicker cannot
+            // make the Always-On screen appear and vanish repeatedly.
             if (near && !AodState.pocketNear) {
-                AodState.pocketNear = true
-                AodState.finishIfShowing()
+                proxFarPending?.let { proxH.removeCallbacks(it) }; proxFarPending = null
+                if (proxNearPending == null) {
+                    val r = Runnable { proxNearPending = null; AodState.pocketNear = true; AodState.finishIfShowing() }
+                    proxNearPending = r; proxH.postDelayed(r, 1200)
+                }
             } else if (!near && AodState.pocketNear) {
-                AodState.pocketNear = false
-                if (AodState.cycleActive && !AodState.showing && AodState.canShow(this@LockService)) AodState.launch(this@LockService, false)
+                proxNearPending?.let { proxH.removeCallbacks(it) }; proxNearPending = null
+                if (proxFarPending == null) {
+                    val r = Runnable {
+                        proxFarPending = null; AodState.pocketNear = false
+                        if (AodState.cycleActive && !AodState.showing && AodState.canShow(this@LockService)) AodState.launch(this@LockService, false)
+                    }
+                    proxFarPending = r; proxH.postDelayed(r, 900)
+                }
+            } else {
+                proxNearPending?.let { proxH.removeCallbacks(it) }; proxNearPending = null
+                proxFarPending?.let { proxH.removeCallbacks(it) }; proxFarPending = null
             }
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
@@ -610,8 +627,8 @@ class LockService : android.app.Service() {
             if (i?.action == Intent.ACTION_SCREEN_OFF) {
                 if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
                 LockSetup.log(this@LockService, "screen off, launching")
-                val aodWasShowing = AodState.showing
-                if (aodWasShowing) { AodState.userOff = true; AodState.active = false } // power pressed on the Always-On screen: stay truly off
+                val aodWasShowing = AodState.active || AodState.showing
+                if (aodWasShowing) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false } // power pressed on the Always-On screen: stay truly off
                 else { AodState.cycleActive = true; AodState.userOff = false; startProximity() }
                 val aodWillShow = !aodWasShowing && AodState.canShow(this@LockService)
                 if (!aodWillShow) LockService.showShield(this@LockService) else LockService.hideShield(0)

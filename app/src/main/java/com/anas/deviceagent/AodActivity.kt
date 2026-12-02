@@ -61,7 +61,18 @@ object AodState {
         LockSetup.enabled(c) && AodPrefs.on(c) && AodPrefs.inSchedule(c) && !userOff &&
             !(AodPrefs.pocket(c) && pocketNear)
 
+    private val launchTimes = ArrayList<Long>()
+    @Volatile private var lastPulseKey: String? = null
+    @Volatile private var lastPulseAt = 0L
+
     fun launch(c: Context, pulse: Boolean) {
+        // Safety breaker only: at most 8 launches per minute (a launch happens only
+        // while the Always-On screen is not already showing, so this never blocks
+        // a real new message in practice).
+        val now = System.currentTimeMillis()
+        launchTimes.removeAll { now - it > 60_000 }
+        if (launchTimes.size >= 8) { userOff = true; active = false; return }
+        launchTimes.add(now)
         try {
             active = true
             c.startActivity(
@@ -74,11 +85,21 @@ object AodState {
 
     fun finishIfShowing() { try { AodActivity.inst?.finish() } catch (e: Throwable) {} }
 
+    /** Called by the notification listener when a notification is removed/read. */
+    fun onChanged() { if (showing) AodActivity.inst?.pulseFromService() }
+
     /** Called by the notification listener for every posted notification. */
-    fun onPosted(c: Context, pkg: String, isMedia: Boolean) {
+    fun onPosted(c: Context, pkg: String, isMedia: Boolean, key: String) {
         if (pkg == c.packageName || isMedia) return
         if (showing) { AodActivity.inst?.pulseFromService(); return }
-        if (cycleActive && AodPrefs.pulse(c) && canShow(c)) launch(c, true)
+        // Every new message wakes the Always-On screen. The same notification merely
+        // updating itself (same key within a minute) does not count as a new message.
+        val now = System.currentTimeMillis()
+        if (key == lastPulseKey && now - lastPulseAt < 60_000) return
+        if (cycleActive && AodPrefs.pulse(c) && canShow(c)) {
+            lastPulseKey = key; lastPulseAt = now
+            launch(c, true)
+        }
     }
 }
 
@@ -178,7 +199,14 @@ class AodActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); AodState.showing = true; view.start() }
-    override fun onPause() { AodState.showing = false; view.stop(); super.onPause() }
+    override fun onPause() {
+        AodState.showing = false; view.stop()
+        // If the display is going off while the Always-On screen owns it, the user pressed
+        // power (or the system turned it off): end the cycle so it cannot relaunch itself.
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (!pm.isInteractive) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false }
+        super.onPause()
+    }
     override fun onDestroy() {
         if (inst === this) inst = null
         AodState.showing = false
@@ -224,9 +252,8 @@ class AodView(ctx: Context) : View(ctx) {
     private var hole: Bitmap? = null
     private var battLevel = 0
     private var charging = false
-    private var glowT = -1f          // 0..1 pulse progress, -1 idle
-    private var cardT = -1f          // 0..1 card life, -1 idle
-    private var pulseItem: NItem? = null
+    // Steady notification light: no pulsing. While unread notifications exist, their
+    // icons stay lit and the edges glow constant green; both go dark when read.
     private var running = false
     private val shifts = listOf(0f to 0f, 3f to 2f, -3f to 3f, 2f to -3f, -2f to -2f)
 
@@ -242,14 +269,7 @@ class AodView(ctx: Context) : View(ctx) {
         }
     }
     private val anim = object : Runnable {
-        override fun run() {
-            if (!running) return
-            var again = false
-            if (glowT >= 0f) { glowT += 0.016f / 2.6f; if (glowT >= 1f) glowT = -1f else again = true }
-            if (cardT >= 0f) { cardT += 0.016f / 6.5f; if (cardT >= 1f) { cardT = -1f; pulseItem = null } else again = true }
-            invalidate()
-            if (again) h.postDelayed(this, 16)
-        }
+        override fun run() { if (running) invalidate() }
     }
 
     init {
@@ -270,11 +290,9 @@ class AodView(ctx: Context) : View(ctx) {
         try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
     }
 
-    fun pulse() {
-        pulseItem = NotifState.items.maxByOrNull { it.time }
-        glowT = 0f; cardT = 0f
-        h.removeCallbacks(anim); h.post(anim)
-    }
+    /** Notifications changed: refresh the steady icon light and edge glow.
+     *  The message itself never shows on the Always-On screen. */
+    fun pulse() { h.removeCallbacks(anim); h.post(anim) }
 
     private fun readBattery(i: Intent?) {
         val intent = i ?: context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
@@ -296,9 +314,8 @@ class AodView(ctx: Context) : View(ctx) {
         drawRings(c, cal)
         drawIcons(c)
         if (charging) drawCharging(c) else drawBatteryLine(c)
-        if (cardT >= 0f) drawCard(c)
         c.restore()
-        if (glowT >= 0f) drawGlow(c)
+        if (AodPrefs.pulse(context) && NotifState.items.isNotEmpty()) drawGlow(c)
     }
 
     private fun drawHole(c: Canvas) {
@@ -355,17 +372,22 @@ class AodView(ctx: Context) : View(ctx) {
         var x = 360f - (list.size * size + (list.size - 1) * gap) / 2f
         val y = 690f
         for (it in list) {
-            val hot = pulseItem != null && it.pkg == pulseItem!!.pkg && cardT >= 0f
-            stroke.strokeWidth = 2.5f; stroke.color = Color.WHITE; stroke.alpha = if (hot) 235 else 150
-            c.drawRoundRect(RectF(x, y, x + size, y + size), 14f, 14f, stroke)
+            // Every app with an unread notification stays lit: full-bright icon with a
+            // light-green outline, steady until the notification is read.
+            val hot = AodPrefs.pulse(context)
+            val bx = x; val by = y; val bs = size
+            stroke.strokeWidth = 2.5f
+            if (hot) { stroke.color = Color.rgb(140, 255, 185); stroke.alpha = 255 }
+            else { stroke.color = Color.WHITE; stroke.alpha = 150 }
+            c.drawRoundRect(RectF(bx, by, bx + bs, by + bs), 14f, 14f, stroke)
             val ic = it.icon
             if (ic != null) {
-                bmpP.alpha = if (hot) 235 else 170
-                c.drawBitmap(ic, null, RectF(x + 9f, y + 9f, x + size - 9f, y + size - 9f), bmpP)
+                bmpP.alpha = if (hot) 255 else 170
+                c.drawBitmap(ic, null, RectF(bx + 9f, by + 9f, bx + bs - 9f, by + bs - 9f), bmpP)
                 bmpP.alpha = 255
             } else {
-                txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 19f; txt.alpha = if (hot) 235 else 150
-                c.drawText(it.app.take(2).uppercase(), x + size / 2f, y + size / 2f + 7f, txt)
+                txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 19f; txt.alpha = if (hot) 255 else 150
+                c.drawText(it.app.take(2).uppercase(), bx + bs / 2f, by + bs / 2f + 7f, txt)
             }
             x += size + gap
         }
@@ -392,45 +414,40 @@ class AodView(ctx: Context) : View(ctx) {
         c.drawText("$battLevel% • Charging", cx, cy + 125f, txt)
     }
 
-    private fun drawCard(c: Canvas) {
-        val it = pulseItem ?: return
-        val a = when {
-            cardT < 0.06f -> cardT / 0.06f
-            cardT > 0.88f -> (1f - cardT) / 0.12f
-            else -> 1f
-        }.coerceIn(0f, 1f)
-        val r = RectF(48f, 1010f, 672f, 1142f)
-        fill.color = Color.rgb(22, 24, 28); fill.alpha = (215 * a).toInt()
-        c.drawRoundRect(r, 38f, 38f, fill)
-        val ic = it.icon
-        if (ic != null) {
-            bmpP.alpha = (255 * a).toInt()
-            c.drawBitmap(ic, null, RectF(76f, 1042f, 144f, 1110f), bmpP)
-            bmpP.alpha = 255
+    private var glowBmp: Bitmap? = null
+
+    /** A soft feathered light-green edge glow, pre-rendered once at quarter scale and
+     *  blurred by downscale/upscale so it melts into the screen instead of looking
+     *  like a hard frame. Corners follow the display's rounded shape. */
+    private fun glowBitmap(): Bitmap {
+        glowBmp?.let { return it }
+        val w = 180; val hgt = 400
+        val raw = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888)
+        val gc = Canvas(raw)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(150, 255, 190) }
+        // OLED edge-lighting look: a bright luminous core hugging the very edge,
+        // with a wide soft halo melting inward.
+        p.strokeWidth = 2.0f; p.alpha = 245
+        gc.drawRoundRect(RectF(1.2f, 1.2f, w - 1.2f, hgt - 1.2f), 15f, 15f, p)
+        p.strokeWidth = 2.4f; p.alpha = 205
+        gc.drawRoundRect(RectF(2.6f, 2.6f, w - 2.6f, hgt - 2.6f), 15f, 15f, p)
+        for (i in 0..6) {
+            val inset = 3.5f + i * 1.25f
+            p.strokeWidth = 3.0f
+            p.alpha = (165 - i * 24).coerceIn(20, 165)
+            gc.drawRoundRect(RectF(inset, inset, w - inset, hgt - inset), 16f, 16f, p)
         }
-        txt.textAlign = Paint.Align.LEFT
-        txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 30f; txt.color = Color.WHITE; txt.alpha = (255 * a).toInt()
-        c.drawText(it.title.ifBlank { it.app }, 164f, 1078f, txt)
-        txt.typeface = Typeface.DEFAULT; txt.textSize = 25f; txt.alpha = (215 * a).toInt()
-        val body = it.text.replace("\n", " ")
-        c.drawText(if (body.length > 42) body.take(42) + "…" else body, 164f, 1114f, txt)
-        txt.textAlign = Paint.Align.RIGHT; txt.textSize = 20f; txt.alpha = (170 * a).toInt()
-        c.drawText("now", 644f, 1078f, txt)
+        // Feather: shrink hard, then scale back up with filtering.
+        val small = Bitmap.createScaledBitmap(raw, 45, 100, true)
+        val soft = Bitmap.createScaledBitmap(small, w, hgt, true)
+        glowBmp = soft
+        return soft
     }
 
     private fun drawGlow(c: Canvas) {
-        // two soft pulses of light green around the edges, fading out over ~2.6s
-        val wave = kotlin.math.sin(glowT * Math.PI * 2).toFloat() * (1f - glowT)
-        val base = (120 * wave).toInt().coerceIn(0, 130)
-        if (base <= 0) return
-        val w = width.toFloat(); val hgt = height.toFloat()
-        val us = w / 720f
-        for (i in 0..3) {
-            val inset = (5f + i * 6f) * us
-            stroke.strokeWidth = 3.5f * us
-            stroke.color = Color.rgb(130, 255, 175)
-            stroke.alpha = (base * (0.35f + 0.22f * i)).toInt().coerceIn(0, 130)
-            c.drawRoundRect(RectF(inset, inset, w - inset, hgt - inset), 64f * us, 64f * us, stroke)
-        }
+        // Steady OLED edge light while unread notifications exist — no pulsing.
+        bmpP.alpha = 225
+        c.drawBitmap(glowBitmap(), null, RectF(0f, 0f, width.toFloat(), height.toFloat()), bmpP)
+        bmpP.alpha = 255
     }
 }
