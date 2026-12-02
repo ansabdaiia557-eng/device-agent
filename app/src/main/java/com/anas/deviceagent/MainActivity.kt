@@ -35,6 +35,23 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    /** Ask Android to make Device Agent the default home app (the
+     *  integrated iOS launcher serves the HOME role). */
+    private fun requestDefaultHome() {
+        try {
+            val rm = getSystemService(android.app.role.RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) &&
+                !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
+                startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 4711)
+                return
+            }
+        } catch (e: Exception) { }
+        try {
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { }
+    }
+
     private fun field(prefs: android.content.SharedPreferences, k: String, hint: String, secret: Boolean = false) =
         EditText(this).apply {
             this.hint = hint
@@ -280,8 +297,8 @@ class MainActivity : Activity() {
             aodBar("تبدأ الساعة", "aod_start", 7)
             aodBar("تنتهي الساعة (0 = نص الليل)", "aod_end", 0)
             addView(TextView(this@MainActivity).apply { text = "الشاشة الرئيسية (اللانشر)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
-            addView(TextView(this@MainActivity).apply { text = "لانشر خفيف بأنيميشن ناعم: دخول متدرج بعد فتح القفل، فتح التطبيقات بحركة نابضة، وقائمة تطبيقات بالسحب لفوق. الرجوع للانشر الأصلي من إعدادات الموبايل في أي وقت."; textSize = 13f })
-            addView(android.widget.Button(this@MainActivity).apply { text = "تعيين Device Agent كشاشة رئيسية"; setOnClickListener { LauncherActivity.requestDefaultHome(this@MainActivity) } })
+            addView(TextView(this@MainActivity).apply { text = "لانشر بشكل الآيفون (iOS 26): دوك زجاجي، مركز تحكم، مكتبة تطبيقات، وDynamic Island. إعدادات اللانشر من ضغطة طويلة على الشاشة الرئيسية. الرجوع للانشر الأصلي من إعدادات الموبايل في أي وقت."; textSize = 13f })
+            addView(android.widget.Button(this@MainActivity).apply { text = "تعيين Device Agent كشاشة رئيسية"; setOnClickListener { requestDefaultHome() } })
             addView(TextView(this@MainActivity).apply { text = "الجزيرة (Dynamic Island)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الجزيرة مفعّلة"; isChecked = prefs.getBoolean("island_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("island_on", on).apply(); run { MediaListener.inst?.let { l -> MediaListener.island?.stop(); MediaListener.island = IslandHost(l).also { x -> x.start() } } } } })
             fun islandBar(label: String, key: String, min: Int, max: Int, def: Int) {
