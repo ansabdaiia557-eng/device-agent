@@ -61,6 +61,9 @@ class LockFigureView(ctx: Context) : View(ctx) {
  * Shared liquid-glass material: soft shadow, light-blur backdrop, gentle dark
  * tint, sheen, a diagonal reflection, a top inner highlight and a fine bright
  * border. [blur] is a pre-blurred full-screen bitmap (design-space aligned).
+ * With [border] = false the border stroke and the top inner highlight are
+ * skipped (notification surfaces); shadow, blur fill, tint, sheen and the
+ * diagonal reflection stay.
  */
 object LockGlass {
     private val dst = RectF(0f, 0f, LockDesign.W, LockDesign.H)
@@ -73,10 +76,10 @@ object LockGlass {
     private val sheen = Paint().apply { xfermode = atop }
     private val refl = Paint().apply { xfermode = atop }
     private val topHi = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f; color = Color.argb(90, 255, 255, 255) }
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.argb(150, 255, 255, 255) }
+    private val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.argb(150, 255, 255, 255) }
     private val inset = RectF()
 
-    fun draw(c: Canvas, r: RectF, rad: Float, alpha: Int, blur: Bitmap?, darkA: Int = 46, extraWhite: Int = 0) {
+    fun draw(c: Canvas, r: RectF, rad: Float, alpha: Int, blur: Bitmap?, darkA: Int = 46, extraWhite: Int = 0, border: Boolean = true) {
         val a = alpha.coerceIn(0, 255)
         if (a <= 0) return
         // soft shadow underlay (covered by the glass body, only the fringe shows)
@@ -92,12 +95,14 @@ object LockGlass {
         c.drawRect(r, sheen)
         refl.shader = LinearGradient(r.left, r.bottom, r.right, r.top, Color.argb(26, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
         c.drawRect(r, refl)
-        c.save()
-        c.clipRect(r.left, r.top, r.right, r.top + r.height() * 0.5f)
-        inset.set(r.left + 1.2f, r.top + 1.2f, r.right - 1.2f, r.bottom - 1.2f)
-        c.drawRoundRect(inset, Math.max(0f, rad - 1.2f), Math.max(0f, rad - 1.2f), topHi)
-        c.restore()
-        c.drawRoundRect(r, rad, rad, border)
+        if (border) {
+            c.save()
+            c.clipRect(r.left, r.top, r.right, r.top + r.height() * 0.5f)
+            inset.set(r.left + 1.2f, r.top + 1.2f, r.right - 1.2f, r.bottom - 1.2f)
+            c.drawRoundRect(inset, Math.max(0f, rad - 1.2f), Math.max(0f, rad - 1.2f), topHi)
+            c.restore()
+            c.drawRoundRect(r, rad, rad, borderP)
+        }
         c.restoreToCount(sc)
     }
 }
@@ -123,7 +128,7 @@ class LockClockView(ctx: Context, private val dateOnly: Boolean = false) : View(
     private var path = Path(); private var pathFor = ""
     private val glyphBounds = RectF()
     private val dst = RectF(0f, 0f, LockDesign.W, LockDesign.H)
-    private val target = RectF(20f, 232f, 700f, 812f)
+    private val target = RectF(40f, 232f, 680f, 812f)
 
     private fun timeText(): String = SimpleDateFormat("h:mm", Locale.US).format(Date())
 
@@ -307,9 +312,8 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 29f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
     private val bodyP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 255, 255, 255); textSize = 25f }
     private val metaP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 255, 255, 255); textSize = 21f; textAlign = Paint.Align.RIGHT }
-    private val peekAppP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 22f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
-    private val peekSubP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 255, 255, 255); textSize = 21f }
-    private val peekTimeP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 255, 255, 255); textSize = 20f; textAlign = Paint.Align.RIGHT }
+    private val peekSenderP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 255, 255, 255); textSize = 23f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
+    private val peekTextP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(210, 255, 255, 255); textSize = 22f }
     private val headP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
     private val pillT = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 24f; textAlign = Paint.Align.CENTER }
     private val appHeadP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 27f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
@@ -731,7 +735,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
         c.drawRoundRect(RectF(LockDesign.W / 2f - 70f, 1566f, LockDesign.W / 2f + 70f, 1572f), 3f, 3f, barP)
         barP.alpha = 130
         if (groups.size > 3) {
-            LockGlass.draw(c, morePill, 21f, a, glass)
+            LockGlass.draw(c, morePill, 21f, a, glass, border = false)
             pillT.alpha = a
             c.drawText("+${groups.size - 3} more", LockDesign.W / 2f, 1382f, pillT)
         }
@@ -742,10 +746,10 @@ class LockCardsView(ctx: Context) : View(ctx) {
         val a = (e * 255).toInt()
         headP.alpha = a
         c.drawText("Notifications", 40f, 255f, headP)
-        LockGlass.draw(c, clearAll, 28f, a, glass)
+        LockGlass.draw(c, clearAll, 28f, a, glass, border = false)
         pillT.alpha = a
         c.drawText("Clear all", clearAll.centerX(), clearAll.centerY() + 9f, pillT)
-        LockGlass.draw(c, xRect, 28f, a, glass)
+        LockGlass.draw(c, xRect, 28f, a, glass, border = false)
         xP.alpha = a
         val cx = xRect.centerX(); val cy = xRect.centerY()
         c.drawLine(cx - 9f, cy - 9f, cx + 9f, cy + 9f, xP)
@@ -763,7 +767,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
         c.save()
         val ps = 1f - 0.01f * st.press.value
         if (ps != 1f) c.scale(ps, ps, r.centerX(), r.centerY())
-        LockGlass.draw(c, r, rad, (alpha * 255).toInt(), glass)
+        LockGlass.draw(c, r, rad, (alpha * 255).toInt(), glass, border = false)
         val ca = alpha * (1f - e)
         if (ca > 0.01f) drawCollapsedContent(c, g, st, r, ca)
         val ea = alpha * e
@@ -792,18 +796,16 @@ class LockCardsView(ctx: Context) : View(ctx) {
             c.drawText(TextUtils.ellipsize(if (latest.text.isNotBlank()) latest.text else g.app, bodyP, bw, TextUtils.TruncateAt.END).toString(), tx, r.top + 88f, bodyP)
             c.drawText(ago(latest.time), r.right - 26f, r.top + 40f, metaP)
         } else {
-            // peeks hang below the front card: content is bottom-anchored in the visible strip
-            val ir = RectF(r.left + 20, r.bottom - 35, r.left + 54, r.bottom - 1)
-            drawIcon(c, g.icon, ir, 9f)
-            val ax = r.left + 64f
-            val base = r.bottom - 11f
-            val appT = TextUtils.ellipsize(g.app, peekAppP, 200f, TextUtils.TruncateAt.END).toString()
-            c.drawText(appT, ax, base, peekAppP)
-            val sub = if (g.count > 1) "${g.count} Notifications" else latest.text
-            val sx = ax + peekAppP.measureText(appT) + 10f
-            val sw = r.right - 70f - sx
-            if (sw > 30f) c.drawText(TextUtils.ellipsize(sub, peekSubP, sw, TextUtils.TruncateAt.END).toString(), sx, base, peekSubP)
-            c.drawText(ago(latest.time), r.right - 24f, base, peekTimeP)
+            // peeks hang below the front card: only part of the text shows in
+            // the strip — one line, sender bold + text, no icon/app/time
+            val base = r.bottom - 8f
+            val x = r.left + 26f
+            val budget = r.width() - 52f
+            val senderRaw = (if (latest.title.isNotBlank()) latest.title else g.app) + ": "
+            val sender = TextUtils.ellipsize(senderRaw, peekSenderP, budget * 0.6f, TextUtils.TruncateAt.END).toString()
+            c.drawText(sender, x, base, peekSenderP)
+            val tw = budget - peekSenderP.measureText(sender)
+            if (tw > 30f) c.drawText(TextUtils.ellipsize(latest.text, peekTextP, tw, TextUtils.TruncateAt.END).toString(), x + peekSenderP.measureText(sender), base, peekTextP)
         }
         c.restore()
         c.restoreToCount(sc)
@@ -875,7 +877,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
                         val pw = Math.min(actionT.measureText(act.title) + 36f, 220f)
                         val pr = RectF(px, y + 10f, px + pw, y + 54f)
                         ist.actRects.add(RectF(pr))
-                        LockGlass.draw(c, pr, 22f, 255, glass, 30)
+                        LockGlass.draw(c, pr, 22f, 255, glass, 30, border = false)
                         if (pressedActionKey == it.key && pressedActionIdx == ai && ist.press.value > 0.01f) {
                             pressP.alpha = (22 * ist.press.value).toInt()
                             c.drawRoundRect(pr, 22f, 22f, pressP)
