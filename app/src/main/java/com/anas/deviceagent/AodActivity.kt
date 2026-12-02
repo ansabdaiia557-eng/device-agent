@@ -220,6 +220,26 @@ class AodActivity : Activity() {
 
     fun pulseFromService() { h.post { view.pulse() } }
 
+    private val dimBack: Runnable = object : Runnable {
+        override fun run() {
+            // Ease brightness back down to the dim Always-On level over ~1s.
+            val lp = window.attributes
+            if (lp.screenBrightness > 0.03f) {
+                lp.screenBrightness = (lp.screenBrightness - 0.05f).coerceAtLeast(0.02f)
+                window.attributes = lp
+                h.postDelayed(this, 120)
+            }
+        }
+    }
+
+    /** On a new message the screen brightens for a few seconds so the runner and
+     *  icons are easy to see, then settles back to the dim Always-On level. */
+    fun boostBrightness() {
+        h.removeCallbacks(dimBack)
+        window.attributes = window.attributes.also { it.screenBrightness = 0.35f }
+        h.postDelayed(dimBack, 6000)
+    }
+
     private fun immersive() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -279,7 +299,7 @@ class AodView(ctx: Context) : View(ctx) {
         override fun run() {
             if (!running) return
             if (runT >= 0f) {
-                runT += 0.016f / 3.6f   // two brisk laps
+                runT += 0.016f / 2.2f   // two fast laps
                 if (runT >= 1f || NotifState.items.isEmpty()) runT = -1f
                 invalidate()
                 if (runT >= 0f) h.postDelayed(this, 16)
@@ -306,9 +326,11 @@ class AodView(ctx: Context) : View(ctx) {
     }
 
     /** A new message arrived: start the two-lap neon runner (restarts if already
-     *  running). The message itself never shows on the Always-On screen. */
+     *  running) and ask the activity to brighten the screen for a few seconds.
+     *  The message itself never shows on the Always-On screen. */
     fun pulse() {
         if (NotifState.items.isNotEmpty()) runT = 0f
+        AodActivity.inst?.boostBrightness()
         h.removeCallbacks(anim); h.post(anim)
     }
 
