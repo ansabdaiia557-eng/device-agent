@@ -252,8 +252,11 @@ class AodView(ctx: Context) : View(ctx) {
     private var hole: Bitmap? = null
     private var battLevel = 0
     private var charging = false
-    // Steady notification light: no pulsing. While unread notifications exist, their
-    // icons stay lit and the edges glow constant green; both go dark when read.
+    // Notification light: unread apps' icons stay lit steady; on each new message a
+    // neon green runner laps the screen edges twice, then stops.
+    private var runT = -1f           // 0..1 over the two laps, -1 idle
+    private var runPath: android.graphics.Path? = null
+    private var runMeasure: android.graphics.PathMeasure? = null
     private var running = false
     private val shifts = listOf(0f to 0f, 3f to 2f, -3f to 3f, 2f to -3f, -2f to -2f)
 
@@ -269,7 +272,15 @@ class AodView(ctx: Context) : View(ctx) {
         }
     }
     private val anim = object : Runnable {
-        override fun run() { if (running) invalidate() }
+        override fun run() {
+            if (!running) return
+            if (runT >= 0f) {
+                runT += 0.016f / 3.6f   // two brisk laps
+                if (runT >= 1f || NotifState.items.isEmpty()) runT = -1f
+                invalidate()
+                if (runT >= 0f) h.postDelayed(this, 16)
+            } else invalidate()
+        }
     }
 
     init {
@@ -290,9 +301,12 @@ class AodView(ctx: Context) : View(ctx) {
         try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
     }
 
-    /** Notifications changed: refresh the steady icon light and edge glow.
-     *  The message itself never shows on the Always-On screen. */
-    fun pulse() { h.removeCallbacks(anim); h.post(anim) }
+    /** A new message arrived: start the two-lap neon runner (restarts if already
+     *  running). The message itself never shows on the Always-On screen. */
+    fun pulse() {
+        if (NotifState.items.isNotEmpty()) runT = 0f
+        h.removeCallbacks(anim); h.post(anim)
+    }
 
     private fun readBattery(i: Intent?) {
         val intent = i ?: context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
@@ -314,8 +328,8 @@ class AodView(ctx: Context) : View(ctx) {
         drawRings(c, cal)
         drawIcons(c)
         if (charging) drawCharging(c) else drawBatteryLine(c)
+        if (runT >= 0f) drawRunner(c)
         c.restore()
-        if (AodPrefs.pulse(context) && NotifState.items.isNotEmpty()) drawGlow(c)
     }
 
     private fun drawHole(c: Canvas) {
@@ -414,40 +428,47 @@ class AodView(ctx: Context) : View(ctx) {
         c.drawText("$battLevel% • Charging", cx, cy + 125f, txt)
     }
 
-    private var glowBmp: Bitmap? = null
-
-    /** A soft feathered light-green edge glow, pre-rendered once at quarter scale and
-     *  blurred by downscale/upscale so it melts into the screen instead of looking
-     *  like a hard frame. Corners follow the display's rounded shape. */
-    private fun glowBitmap(): Bitmap {
-        glowBmp?.let { return it }
-        val w = 180; val hgt = 400
-        val raw = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888)
-        val gc = Canvas(raw)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(150, 255, 190) }
-        // OLED edge-lighting look: a bright luminous core hugging the very edge,
-        // with a wide soft halo melting inward.
-        p.strokeWidth = 2.0f; p.alpha = 245
-        gc.drawRoundRect(RectF(1.2f, 1.2f, w - 1.2f, hgt - 1.2f), 15f, 15f, p)
-        p.strokeWidth = 2.4f; p.alpha = 205
-        gc.drawRoundRect(RectF(2.6f, 2.6f, w - 2.6f, hgt - 2.6f), 15f, 15f, p)
-        for (i in 0..6) {
-            val inset = 3.5f + i * 1.25f
-            p.strokeWidth = 3.0f
-            p.alpha = (165 - i * 24).coerceIn(20, 165)
-            gc.drawRoundRect(RectF(inset, inset, w - inset, hgt - inset), 16f, 16f, p)
+    /** Neon green runner: a bright head with a fading trail laps the screen edges
+     *  twice (3.6s), then stops. Drawn in design space along the rounded border. */
+    private fun drawRunner(c: Canvas) {
+        if (runPath == null) {
+            runPath = android.graphics.Path().apply {
+                addRoundRect(RectF(6f, 6f, 714f, 1594f), 60f, 60f, android.graphics.Path.Direction.CW)
+            }
+            runMeasure = android.graphics.PathMeasure(runPath, false)
         }
-        // Feather: shrink hard, then scale back up with filtering.
-        val small = Bitmap.createScaledBitmap(raw, 45, 100, true)
-        val soft = Bitmap.createScaledBitmap(small, w, hgt, true)
-        glowBmp = soft
-        return soft
-    }
-
-    private fun drawGlow(c: Canvas) {
-        // Steady OLED edge light while unread notifications exist — no pulsing.
-        bmpP.alpha = 225
-        c.drawBitmap(glowBitmap(), null, RectF(0f, 0f, width.toFloat(), height.toFloat()), bmpP)
-        bmpP.alpha = 255
+        val pm = runMeasure ?: return
+        val total = pm.length
+        if (total <= 0f) return
+        val head = (runT * 2f * total) % total
+        val trail = total * 0.38f
+        val segs = 64
+        val pos = FloatArray(2); val tan = FloatArray(2)
+        // Halo pass, then bright core pass.
+        for (pass in 0..1) {
+            var px = 0f; var py = 0f; var first = true
+            for (k in segs downTo 0) {
+                val d = ((head - trail * k / segs) % total + total) % total
+                pm.getPosTan(d, pos, tan)
+                if (!first) {
+                    val f = 1f - k.toFloat() / segs   // 0 tail -> 1 head
+                    if (pass == 0) {
+                        stroke.strokeWidth = 11f * (0.35f + 0.65f * f)
+                        stroke.color = Color.rgb(120, 255, 170)
+                        stroke.alpha = (120 * f * f).toInt().coerceIn(0, 130)
+                    } else {
+                        stroke.strokeWidth = 5f * (0.4f + 0.6f * f)
+                        stroke.color = Color.rgb(175, 255, 210)
+                        stroke.alpha = (50 + 205 * f * f).toInt().coerceIn(0, 255)
+                    }
+                    stroke.strokeCap = Paint.Cap.ROUND
+                    c.drawLine(px, py, pos[0], pos[1], stroke)
+                }
+                px = pos[0]; py = pos[1]; first = false
+            }
+        }
+        pm.getPosTan(head, pos, tan)
+        fill.color = Color.rgb(225, 255, 238); fill.alpha = 255
+        c.drawCircle(pos[0], pos[1], 7f, fill)
     }
 }
