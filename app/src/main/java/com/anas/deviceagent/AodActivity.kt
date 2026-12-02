@@ -92,12 +92,16 @@ object AodState {
     fun onPosted(c: Context, pkg: String, isMedia: Boolean, key: String) {
         if (pkg == c.packageName || isMedia) return
         if (showing) { AodActivity.inst?.pulseFromService(); return }
-        // Every new message wakes the Always-On screen. The same notification merely
-        // updating itself (same key within a minute) does not count as a new message.
+        // Every new message makes the Always-On screen appear the moment it arrives,
+        // even if the user had pressed power to turn it off. The same notification
+        // merely updating itself (same key within a minute) is not a new message.
         val now = System.currentTimeMillis()
         if (key == lastPulseKey && now - lastPulseAt < 60_000) return
-        if (cycleActive && AodPrefs.pulse(c) && canShow(c)) {
+        val pm = c.getSystemService(android.os.PowerManager::class.java)
+        val screenOff = pm == null || !pm.isInteractive
+        if (screenOff && AodPrefs.pulse(c) && canShow(c)) {
             lastPulseKey = key; lastPulseAt = now
+            userOff = false; cycleActive = true
             launch(c, true)
         }
     }
