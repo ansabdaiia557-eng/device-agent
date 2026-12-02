@@ -261,6 +261,24 @@ class MainActivity : Activity() {
             addView(lockStatus)
             addView(Button(this@MainActivity).apply { text = "تحديث الحالة"; setOnClickListener { lockStatus.text = LockSetup.status(this@MainActivity) } })
             addView(lockCb)
+            addView(TextView(this@MainActivity).apply { text = "الشاشة الدائمة (Always-On)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة مفعّلة"; isChecked = prefs.getBoolean("aod_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_on", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "إطفاء تلقائي في الجيب"; isChecked = prefs.getBoolean("aod_pocket", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pocket", on).apply() } })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "تنبيه أخضر عند وصول إشعار"; isChecked = prefs.getBoolean("aod_pulse", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pulse", on).apply() } })
+            fun aodBar(label: String, key: String, def: Int) {
+                val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
+                addView(tv)
+                addView(android.widget.SeekBar(this@MainActivity).apply {
+                    max = 23; progress = prefs.getInt(key, def)
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, u: Boolean) { tv.text = "$label: $p" }
+                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { prefs.edit().putInt(key, sb?.progress ?: def).apply() }
+                    })
+                })
+            }
+            aodBar("تبدأ الساعة", "aod_start", 7)
+            aodBar("تنتهي الساعة (0 = نص الليل)", "aod_end", 0)
             addView(TextView(this@MainActivity).apply { text = "الجزيرة (Dynamic Island)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الجزيرة مفعّلة"; isChecked = prefs.getBoolean("island_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("island_on", on).apply(); run { MediaListener.inst?.let { l -> MediaListener.island?.stop(); MediaListener.island = IslandHost(l).also { x -> x.start() } } } } })
             fun islandBar(label: String, key: String, min: Int, max: Int, def: Int) {

@@ -1,0 +1,436 @@
+package com.anas.deviceagent
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.atan
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.tan
+
+/** Always-On Display: dim clock + widget rings + notification icons over the user's black-hole
+ *  artwork while the phone is locked with the screen off. A new notification lights the edges
+ *  soft green and shows its card for a few seconds. Tap wakes the full lock screen. */
+
+object AodPrefs {
+    private fun p(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+    fun on(c: Context) = p(c).getBoolean("aod_on", true)
+    fun pocket(c: Context) = p(c).getBoolean("aod_pocket", true)
+    fun pulse(c: Context) = p(c).getBoolean("aod_pulse", true)
+    fun inSchedule(c: Context): Boolean {
+        val start = p(c).getInt("aod_start", 7)
+        val endRaw = p(c).getInt("aod_end", 0)
+        val end = if (endRaw == 0) 24 else endRaw
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return if (start < end) h >= start && h < end else h >= start || h < end
+    }
+}
+
+object AodState {
+    @Volatile var active = false        // AOD owns the screen (launching or showing)
+    @Volatile var showing = false
+    @Volatile var cycleActive = false   // inside a screen-off cycle where AOD may show
+    @Volatile var userOff = false       // user pressed power while AOD was showing
+    @Volatile var pocketNear = false
+
+    fun canShow(c: Context): Boolean =
+        LockSetup.enabled(c) && AodPrefs.on(c) && AodPrefs.inSchedule(c) && !userOff &&
+            !(AodPrefs.pocket(c) && pocketNear)
+
+    fun launch(c: Context, pulse: Boolean) {
+        try {
+            active = true
+            c.startActivity(
+                Intent(c, AodActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra("pulse", pulse)
+            )
+        } catch (e: Throwable) { active = false }
+    }
+
+    fun finishIfShowing() { try { AodActivity.inst?.finish() } catch (e: Throwable) {} }
+
+    /** Called by the notification listener for every posted notification. */
+    fun onPosted(c: Context, pkg: String, isMedia: Boolean) {
+        if (pkg == c.packageName || isMedia) return
+        if (showing) { AodActivity.inst?.pulseFromService(); return }
+        if (cycleActive && AodPrefs.pulse(c) && canShow(c)) launch(c, true)
+    }
+}
+
+/** Prayer times for Cairo (Egyptian General Authority: Fajr 19.5°, Isha 17.5°, Asr Shafi'i),
+ *  computed locally from the sun's position — no internet or location permission needed. */
+object PrayerCalc {
+    private const val LAT = 30.0444
+    private const val LNG = 31.2357
+
+    /** Returns (next prayer name, minutes-of-day of it, fraction elapsed since the previous prayer). */
+    fun next(now: Calendar): Triple<String, Int, Float> {
+        val today = times(now)
+        val mins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val names = listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
+        for (i in names.indices) {
+            if (mins < today[i]) {
+                val prev = if (i == 0) {
+                    val y = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+                    times(y)[4] - 24 * 60
+                } else today[i - 1]
+                val frac = if (today[i] > prev) (mins - prev).toFloat() / (today[i] - prev) else 0f
+                return Triple(names[i], today[i], frac.coerceIn(0f, 1f))
+            }
+        }
+        val t = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val fajr = times(t)[0] + 24 * 60
+        val frac = (mins - today[4]).toFloat() / (fajr - today[4])
+        return Triple("Fajr", fajr - 24 * 60, frac.coerceIn(0f, 1f))
+    }
+
+    /** Minutes of day for Fajr, Dhuhr, Asr, Maghrib, Isha. */
+    private fun times(cal: Calendar): IntArray {
+        var y = cal.get(Calendar.YEAR); var m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        if (m <= 2) { y -= 1; m += 12 }
+        val a = y / 100; val b = 2 - a + a / 4
+        val jd = (365.25 * (y + 4716)).toInt() + (30.6001 * (m + 1)).toInt() + d + b - 1524.5
+        val dd = jd - 2451545.0
+        val g = Math.toRadians((357.529 + 0.98560028 * dd) % 360)
+        val q = (280.459 + 0.98564736 * dd) % 360
+        val l = Math.toRadians((q + 1.915 * sin(g) + 0.020 * sin(2 * g)) % 360)
+        val e = Math.toRadians(23.439 - 0.00000036 * dd)
+        var ra = Math.toDegrees(atan2(cos(e) * sin(l), cos(l))) / 15.0 % 24
+        if (ra < 0) ra += 24
+        val decl = asin(sin(e) * sin(l))
+        var eqt = q / 15.0 - ra
+        if (eqt > 12) eqt -= 24
+        val tz = TimeZone.getDefault().getOffset(cal.timeInMillis) / 3600000.0
+        val dhuhr = 12 + tz - LNG / 15.0 - eqt
+        val latR = Math.toRadians(LAT)
+        fun hourAngle(altDeg: Double): Double {
+            val alt = Math.toRadians(altDeg)
+            val cosH = ((sin(alt) - sin(latR) * sin(decl)) / (cos(latR) * cos(decl))).coerceIn(-1.0, 1.0)
+            return Math.toDegrees(acos(cosH)) / 15.0
+        }
+        val fajr = dhuhr - hourAngle(-19.5)
+        val sunset = dhuhr + hourAngle(-0.833)
+        val isha = dhuhr + hourAngle(-17.5)
+        val asrAlt = Math.toDegrees(atan(1.0 / (1.0 + tan(abs(latR - decl)))))
+        val asr = dhuhr + hourAngle(asrAlt)
+        fun mins(t: Double): Int { val v = ((t % 24) + 24) % 24; return (v * 60).toInt() }
+        return intArrayOf(mins(fajr), mins(dhuhr), mins(asr), mins(sunset), mins(isha))
+    }
+}
+
+class AodActivity : Activity() {
+    companion object { @Volatile var inst: AodActivity? = null }
+    private lateinit var view: AodView
+    private val h = Handler(Looper.getMainLooper())
+    private var downX = 0f; private var downY = 0f; private var downT = 0L
+    private val offRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { if (i?.action == Intent.ACTION_SCREEN_OFF) finish() }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        inst = this
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
+        window.attributes = window.attributes.also { it.screenBrightness = 0.02f }
+        window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        view = AodView(this)
+        setContentView(view)
+        immersive()
+        try { registerReceiver(offRx, IntentFilter(Intent.ACTION_SCREEN_OFF)) } catch (e: Throwable) {}
+        if (intent?.getBooleanExtra("pulse", false) == true) h.postDelayed({ view.pulse() }, 250)
+    }
+
+    override fun onNewIntent(i: Intent?) {
+        super.onNewIntent(i); setIntent(i)
+        if (i?.getBooleanExtra("pulse", false) == true) view.pulse()
+    }
+
+    override fun onResume() { super.onResume(); AodState.showing = true; view.start() }
+    override fun onPause() { AodState.showing = false; view.stop(); super.onPause() }
+    override fun onDestroy() {
+        if (inst === this) inst = null
+        AodState.showing = false
+        try { unregisterReceiver(offRx) } catch (e: Throwable) {}
+        super.onDestroy()
+    }
+
+    fun pulseFromService() { h.post { view.pulse() } }
+
+    private fun immersive() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+    override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) immersive() }
+    @Deprecated("no back") override fun onBackPressed() {}
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; downT = System.currentTimeMillis() }
+            MotionEvent.ACTION_UP -> {
+                val dx = e.x - downX; val dy = e.y - downY
+                if (System.currentTimeMillis() - downT < 400 && dx * dx + dy * dy < 120f * 120f) wakeToLock()
+                else if (dy < -140f) wakeToLock()
+            }
+        }
+        return true
+    }
+
+    private fun wakeToLock() {
+        AodState.active = false
+        LockSetup.show(this, true)
+        finish()
+    }
+}
+
+class AodView(ctx: Context) : View(ctx) {
+    private val h = Handler(Looper.getMainLooper())
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bmpP = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var hole: Bitmap? = null
+    private var battLevel = 0
+    private var charging = false
+    private var glowT = -1f          // 0..1 pulse progress, -1 idle
+    private var cardT = -1f          // 0..1 card life, -1 idle
+    private var pulseItem: NItem? = null
+    private var running = false
+    private val shifts = listOf(0f to 0f, 3f to 2f, -3f to 3f, 2f to -3f, -2f to -2f)
+
+    private val battRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { readBattery(i); invalidate() }
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running) return
+            invalidate()
+            val now = System.currentTimeMillis()
+            h.postDelayed(this, 60000 - (now % 60000) + 60)
+        }
+    }
+    private val anim = object : Runnable {
+        override fun run() {
+            if (!running) return
+            var again = false
+            if (glowT >= 0f) { glowT += 0.016f / 2.6f; if (glowT >= 1f) glowT = -1f else again = true }
+            if (cardT >= 0f) { cardT += 0.016f / 6.5f; if (cardT >= 1f) { cardT = -1f; pulseItem = null } else again = true }
+            invalidate()
+            if (again) h.postDelayed(this, 16)
+        }
+    }
+
+    init {
+        try {
+            val bytes = Base64.decode(AodAssets.BLACKHOLE_B64, Base64.DEFAULT)
+            hole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Throwable) {}
+    }
+
+    fun start() {
+        running = true
+        try { context.registerReceiver(battRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (e: Throwable) {}
+        h.removeCallbacks(tick); h.post(tick)
+    }
+    fun stop() {
+        running = false
+        h.removeCallbacks(tick); h.removeCallbacks(anim)
+        try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
+    }
+
+    fun pulse() {
+        pulseItem = NotifState.items.maxByOrNull { it.time }
+        glowT = 0f; cardT = 0f
+        h.removeCallbacks(anim); h.post(anim)
+    }
+
+    private fun readBattery(i: Intent?) {
+        val intent = i ?: context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) battLevel = level * 100 / scale
+        val st = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(Color.BLACK)
+        c.save(); LockDesign.apply(c, width, height)
+        val cal = Calendar.getInstance()
+        val sh = shifts[cal.get(Calendar.MINUTE) % shifts.size]
+        c.translate(sh.first, sh.second)
+        drawHole(c)
+        drawClock(c, cal)
+        drawRings(c, cal)
+        drawIcons(c)
+        if (charging) drawCharging(c) else drawBatteryLine(c)
+        if (cardT >= 0f) drawCard(c)
+        c.restore()
+        if (glowT >= 0f) drawGlow(c)
+    }
+
+    private fun drawHole(c: Canvas) {
+        val b = hole ?: return
+        val scale = maxOf(720f / b.width, 1600f / b.height)
+        val w = b.width * scale; val hh = b.height * scale
+        val x = (720f - w) / 2f; val y = (1600f - hh) / 2f
+        c.drawBitmap(b, null, RectF(x, y, x + w, y + hh), bmpP)
+        fill.color = Color.BLACK; fill.alpha = 118
+        c.drawRect(0f, 0f, 720f, 1600f, fill)
+    }
+
+    private fun drawClock(c: Canvas, cal: Calendar) {
+        val days = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+        val months = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val date = "${days[cal.get(Calendar.DAY_OF_WEEK) - 1]} ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
+        txt.typeface = Typeface.DEFAULT; txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 30f; txt.color = Color.WHITE; txt.alpha = 130
+        c.drawText(date, 360f, 330f, txt)
+        val hh = cal.get(Calendar.HOUR); val h12 = if (hh == 0) 12 else hh
+        val time = "$h12:${cal.get(Calendar.MINUTE).toString().padStart(2, '0')}"
+        txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 140f; txt.alpha = 168
+        c.drawText(time, 360f, 470f, txt)
+    }
+
+    private fun ring(c: Canvas, cx: Float, cy: Float, frac: Float, main: String, sub: String) {
+        val r = 36f
+        stroke.strokeWidth = 4f; stroke.color = Color.WHITE; stroke.alpha = 55
+        c.drawCircle(cx, cy, r, stroke)
+        stroke.alpha = 150
+        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * frac.coerceIn(0f, 1f), false, stroke)
+        txt.typeface = Typeface.DEFAULT_BOLD; txt.textAlign = Paint.Align.CENTER; txt.textSize = 23f; txt.alpha = 185
+        c.drawText(main, cx, cy + 8f, txt)
+        txt.typeface = Typeface.DEFAULT; txt.textSize = 15f; txt.alpha = 110
+        c.drawText(sub, cx, cy + r + 22f, txt)
+    }
+
+    private fun drawRings(c: Canvas, cal: Calendar) {
+        val (pName, pMins, pFrac) = PrayerCalc.next(cal)
+        val pTime = "${pMins / 60}:${(pMins % 60).toString().padStart(2, '0')}"
+        val notifCount = NotifState.items.size
+        ring(c, 150f, 570f, pFrac, pTime, pName)
+        ring(c, 290f, 570f, battLevel / 100f, "$battLevel", "battery")
+        ring(c, 430f, 570f, cal.get(Calendar.DAY_OF_MONTH) / 31f, "${cal.get(Calendar.DAY_OF_MONTH)}", "date")
+        ring(c, 570f, 570f, minOf(notifCount, 10) / 10f, "$notifCount", "notifs")
+    }
+
+    private fun drawIcons(c: Canvas) {
+        val pkgs = LinkedHashMap<String, NItem>()
+        for (it in NotifState.items.sortedByDescending { it.time }) if (!pkgs.containsKey(it.pkg)) pkgs[it.pkg] = it
+        val list = pkgs.values.take(5)
+        if (list.isEmpty()) return
+        val size = 52f; val gap = 20f
+        var x = 360f - (list.size * size + (list.size - 1) * gap) / 2f
+        val y = 690f
+        for (it in list) {
+            val hot = pulseItem != null && it.pkg == pulseItem!!.pkg && cardT >= 0f
+            stroke.strokeWidth = 2.5f; stroke.color = Color.WHITE; stroke.alpha = if (hot) 235 else 150
+            c.drawRoundRect(RectF(x, y, x + size, y + size), 14f, 14f, stroke)
+            val ic = it.icon
+            if (ic != null) {
+                bmpP.alpha = if (hot) 235 else 170
+                c.drawBitmap(ic, null, RectF(x + 9f, y + 9f, x + size - 9f, y + size - 9f), bmpP)
+                bmpP.alpha = 255
+            } else {
+                txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 19f; txt.alpha = if (hot) 235 else 150
+                c.drawText(it.app.take(2).uppercase(), x + size / 2f, y + size / 2f + 7f, txt)
+            }
+            x += size + gap
+        }
+    }
+
+    private fun drawBatteryLine(c: Canvas) {
+        txt.typeface = Typeface.DEFAULT; txt.textAlign = Paint.Align.CENTER; txt.textSize = 24f; txt.alpha = 115
+        c.drawText("$battLevel%", 360f, 1480f, txt)
+    }
+
+    private fun drawCharging(c: Canvas) {
+        val cx = 360f; val cy = 1180f; val r = 80f
+        stroke.strokeWidth = 8f; stroke.color = Color.WHITE; stroke.alpha = 45
+        c.drawCircle(cx, cy, r, stroke)
+        stroke.color = Color.rgb(52, 199, 89); stroke.alpha = 180
+        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * battLevel / 100f, false, stroke)
+        fill.color = Color.rgb(52, 199, 89); fill.alpha = 180
+        val bolt = android.graphics.Path().apply {
+            moveTo(cx + 12f, cy - 50f); lineTo(cx - 28f, cy + 8f); lineTo(cx - 2f, cy + 8f)
+            lineTo(cx - 12f, cy + 50f); lineTo(cx + 28f, cy - 8f); lineTo(cx + 2f, cy - 8f); close()
+        }
+        c.drawPath(bolt, fill)
+        txt.typeface = Typeface.DEFAULT; txt.textAlign = Paint.Align.CENTER; txt.textSize = 24f; txt.color = Color.WHITE; txt.alpha = 150
+        c.drawText("$battLevel% • Charging", cx, cy + 125f, txt)
+    }
+
+    private fun drawCard(c: Canvas) {
+        val it = pulseItem ?: return
+        val a = when {
+            cardT < 0.06f -> cardT / 0.06f
+            cardT > 0.88f -> (1f - cardT) / 0.12f
+            else -> 1f
+        }.coerceIn(0f, 1f)
+        val r = RectF(48f, 1010f, 672f, 1142f)
+        fill.color = Color.rgb(22, 24, 28); fill.alpha = (215 * a).toInt()
+        c.drawRoundRect(r, 38f, 38f, fill)
+        val ic = it.icon
+        if (ic != null) {
+            bmpP.alpha = (255 * a).toInt()
+            c.drawBitmap(ic, null, RectF(76f, 1042f, 144f, 1110f), bmpP)
+            bmpP.alpha = 255
+        }
+        txt.textAlign = Paint.Align.LEFT
+        txt.typeface = Typeface.DEFAULT_BOLD; txt.textSize = 30f; txt.color = Color.WHITE; txt.alpha = (255 * a).toInt()
+        c.drawText(it.title.ifBlank { it.app }, 164f, 1078f, txt)
+        txt.typeface = Typeface.DEFAULT; txt.textSize = 25f; txt.alpha = (215 * a).toInt()
+        val body = it.text.replace("\n", " ")
+        c.drawText(if (body.length > 42) body.take(42) + "…" else body, 164f, 1114f, txt)
+        txt.textAlign = Paint.Align.RIGHT; txt.textSize = 20f; txt.alpha = (170 * a).toInt()
+        c.drawText("now", 644f, 1078f, txt)
+    }
+
+    private fun drawGlow(c: Canvas) {
+        // two soft pulses of light green around the edges, fading out over ~2.6s
+        val wave = kotlin.math.sin(glowT * Math.PI * 2).toFloat() * (1f - glowT)
+        val base = (120 * wave).toInt().coerceIn(0, 130)
+        if (base <= 0) return
+        val w = width.toFloat(); val hgt = height.toFloat()
+        val us = w / 720f
+        for (i in 0..3) {
+            val inset = (5f + i * 6f) * us
+            stroke.strokeWidth = 3.5f * us
+            stroke.color = Color.rgb(130, 255, 175)
+            stroke.alpha = (base * (0.35f + 0.22f * i)).toInt().coerceIn(0, 130)
+            c.drawRoundRect(RectF(inset, inset, w - inset, hgt - inset), 64f * us, 64f * us, stroke)
+        }
+    }
+}

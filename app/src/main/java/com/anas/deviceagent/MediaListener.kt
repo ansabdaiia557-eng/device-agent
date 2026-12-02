@@ -57,6 +57,7 @@ class MediaListener : NotificationListenerService() {
     override fun onListenerDisconnected() { try { island?.stop() } catch (e: Throwable) {}; island = null; inst = null; try { unregisterReceiver(rx) } catch (e: Throwable) {} }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         NotifState.rebuild(this); onChange?.invoke()
+        if (sbn != null) try { AodState.onPosted(this, sbn.packageName, isMedia(sbn)) } catch (e: Throwable) {}
         if (sbn != null) try { island?.posted(sbn) } catch (e: Throwable) {}
         if (sbn != null && hideOn() && isMedia(sbn)) { h.removeCallbacks(sweep); h.postDelayed(sweep, 350) }
     }
