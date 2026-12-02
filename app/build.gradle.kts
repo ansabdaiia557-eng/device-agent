@@ -5,11 +5,11 @@ plugins {
 android {
     lint { abortOnError = false; checkReleaseBuilds = false }
     namespace = "com.anas.deviceagent"
-    compileSdk = 34
+    compileSdk = 35
     defaultConfig {
         applicationId = "com.anas.deviceagent"
-        minSdk = 26
-        targetSdk = 34
+        minSdk = 29
+        targetSdk = 35
         versionCode = 112
         versionName = "0.88"
     }
@@ -37,4 +37,5 @@ android {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation(project(":ioslauncher"))
 }
