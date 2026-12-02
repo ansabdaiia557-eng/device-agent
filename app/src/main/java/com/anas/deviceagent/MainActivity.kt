@@ -279,6 +279,9 @@ class MainActivity : Activity() {
             }
             aodBar("تبدأ الساعة", "aod_start", 7)
             aodBar("تنتهي الساعة (0 = نص الليل)", "aod_end", 0)
+            addView(TextView(this@MainActivity).apply { text = "الشاشة الرئيسية (اللانشر)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            addView(TextView(this@MainActivity).apply { text = "لانشر خفيف بأنيميشن ناعم: دخول متدرج بعد فتح القفل، فتح التطبيقات بحركة نابضة، وقائمة تطبيقات بالسحب لفوق. الرجوع للانشر الأصلي من إعدادات الموبايل في أي وقت."; textSize = 13f })
+            addView(android.widget.Button(this@MainActivity).apply { text = "تعيين Device Agent كشاشة رئيسية"; setOnClickListener { LauncherActivity.requestDefaultHome(this@MainActivity) } })
             addView(TextView(this@MainActivity).apply { text = "الجزيرة (Dynamic Island)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الجزيرة مفعّلة"; isChecked = prefs.getBoolean("island_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("island_on", on).apply(); run { MediaListener.inst?.let { l -> MediaListener.island?.stop(); MediaListener.island = IslandHost(l).also { x -> x.start() } } } } })
             fun islandBar(label: String, key: String, min: Int, max: Int, def: Int) {

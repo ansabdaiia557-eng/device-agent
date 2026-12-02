@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- accretion ring glow -->
+    <path android:pathData="M54,40.5 a26,11 0 1,0 0.1,0 M54,40.5 a26,11 0 1,1 -0.1,0"
+        android:strokeColor="#4DFFC882" android:strokeWidth="5" android:fillColor="#00000000"/>
+    <path android:pathData="M54,42 a23,9.5 0 1,0 0.1,0 M54,42 a23,9.5 0 1,1 -0.1,0"
+        android:strokeColor="#B3FFC882" android:strokeWidth="3" android:fillColor="#00000000"/>
+    <path android:pathData="M54,43.2 a21,8.6 0 1,0 0.1,0 M54,43.2 a21,8.6 0 1,1 -0.1,0"
+        android:strokeColor="#E6FFC882" android:strokeWidth="1.8" android:fillColor="#00000000"/>
+    <!-- event horizon -->
+    <path android:pathData="M54,43.5 a10.5,10.5 0 1,0 0.1,0 M54,43.5 a10.5,10.5 0 1,1 -0.1,0"
+        android:fillColor="#FF000000"/>
+    <!-- photon arc -->
+    <path android:pathData="M43,58 a12.5,12.5 0 0,0 22,0"
+        android:strokeColor="#FFFFE8C3" android:strokeWidth="1.6" android:fillColor="#00000000"/>
+</vector>
