@@ -5,4 +5,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "DeviceAgent"
-include(":app")
+include(":app", ":ioslauncher")
