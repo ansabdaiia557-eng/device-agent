@@ -39,17 +39,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".LauncherActivity" android:exported="true"
-            android:launchMode="singleTask" android:stateNotNeeded="true"
-            android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
-            android:theme="@android:style/Theme.Wallpaper.NoTitleBar"
-            android:configChanges="keyboardHidden|orientation|screenSize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+        <!-- The HOME role is served by the integrated iOS launcher
+             (net.adnan120hz.launcher.MainActivity, :ioslauncher module). -->
         <service android:name=".RingWallpaper"
             android:label="@string/wp_ring_name"
             android:exported="true"
