@@ -14,6 +14,8 @@ object LockAssets {
     @Volatile var glow: Bitmap? = null
     @Volatile var blurP: Bitmap? = null   // photo only, for the clock digits (they sit behind him)
     @Volatile var blurPC: Bitmap? = null  // photo plus him, for the notification cards (they sit in front)
+    @Volatile var glassP: Bitmap? = null   // light-blur photo for the liquid-glass clock
+    @Volatile var glassPC: Bitmap? = null  // light-blur photo+him for the liquid-glass cards
 
     /** Cheap: just the photo, so the cover overlay and window background can show it right away. */
     @Synchronized fun quickPhoto(ctx: Context) {
@@ -31,7 +33,20 @@ object LockAssets {
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
             photo = p
+            try {
+                glassP = glassBlur(p)
+                val comp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
+                val cv = Canvas(comp); cv.drawBitmap(p, 0f, 0f, null); cv.drawBitmap(c, 0f, 0f, null)
+                glassPC = glassBlur(comp)
+                if (comp !== p && comp !== c) comp.recycle()
+            } catch (e: Throwable) { glassP = blurP; glassPC = blurPC }
         } catch (e: Throwable) {}
+    }
+
+    /** Light (~10% visual) blur for the liquid glass: downscale to ~240 wide, box blur r5, kept small and drawn scaled. */
+    private fun glassBlur(src: Bitmap): Bitmap {
+        val scale = Math.max(1, src.width / 240)
+        return blur(src, scale, 5)
     }
 
     private fun blur(src: Bitmap, scale: Int, r: Int): Bitmap {

@@ -113,8 +113,7 @@ class LockMusicView(ctx: Context) : View(ctx) {
     fun fracX(px: Float, l: Float, r: Float): Float = ((toDesign(px, 0f)[0] - l) / (r - l)).coerceIn(0f, 1f)
 
     // ---- drawing ----
-    private val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(62, 255, 255, 255) }
-    private val glassEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.argb(160, 255, 255, 255) }
+    private val tmpCard = RectF()
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val dimP = Paint().apply { color = Color.BLACK }
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 255, 255, 255) }
@@ -144,9 +143,8 @@ class LockMusicView(ctx: Context) : View(ctx) {
         c.save(); LockDesign.apply(c, width, height)
         val pa = ((1f - open) * fade * 255).toInt()
         if (pa > 4) {
-            val sc = c.saveLayerAlpha(PILL.left - 4, PILL.top - 4, PILL.right + 4, PILL.bottom + 4, pa)
-            LockAssets.blurPC?.let { val cp = Path(); cp.addRoundRect(PILL, 41f, 41f, Path.Direction.CW); c.save(); c.clipPath(cp); c.drawBitmap(it, null, RectF(0f, 0f, LockDesign.W, LockDesign.H), null); c.restore() }
-            c.drawRoundRect(PILL, 41f, 41f, glassFill); c.drawRoundRect(PILL, 41f, 41f, glassEdge)
+            val sc = c.saveLayerAlpha(PILL.left - 24, PILL.top - 20, PILL.right + 24, PILL.bottom + 28, pa)
+            LockGlass.draw(c, PILL, 41f, 255, LockAssets.glassPC ?: LockAssets.blurPC)
             drawArt(c, RectF(PILL.left + 11f, PILL.top + 10f, PILL.left + 73f, PILL.top + 72f), 14f)
             val tx = PILL.left + 86f; val mw = 408f - tx - 6f
             c.drawText(TextUtils.ellipsize(title, tTitle, mw, TextUtils.TruncateAt.END).toString(), tx, PILL.centerY() - 4f, tTitle)
@@ -159,9 +157,10 @@ class LockMusicView(ctx: Context) : View(ctx) {
             val a = (open * 255).toInt()
             dimP.alpha = (open * 150).toInt(); c.drawRect(0f, 0f, LockDesign.W, LockDesign.H, dimP)
             val sc = c.saveLayerAlpha(0f, 0f, LockDesign.W, LockDesign.H, a)
-            val dy = (1f - open) * 60f; c.translate(0f, dy)
-            LockAssets.blurPC?.let { val cp = Path(); cp.addRoundRect(CARD, 60f, 60f, Path.Direction.CW); c.save(); c.clipPath(cp); c.drawBitmap(it, null, RectF(0f, -dy, LockDesign.W, LockDesign.H - dy), null); c.restore() }
-            c.drawRoundRect(CARD, 60f, 60f, glassFill); c.drawRoundRect(CARD, 60f, 60f, glassEdge)
+            val dy = (1f - open) * 60f
+            tmpCard.set(CARD.left, CARD.top + dy, CARD.right, CARD.bottom + dy)
+            LockGlass.draw(c, tmpCard, 60f, 255, LockAssets.glassPC ?: LockAssets.blurPC)
+            c.translate(0f, dy)
             c.drawRoundRect(320f, 350f, 400f, 358f, 4f, 4f, white)
             drawArt(c, ART, 40f)
             val mw = 460f

@@ -19,7 +19,9 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 
-class NItem(val key: String, val app: String, val title: String, val text: String, val time: Long, val icon: Bitmap?, val pkg: String = "", val pi: android.app.PendingIntent? = null)
+class NAction(val title: String, val pi: android.app.PendingIntent?)
+
+class NItem(val key: String, val app: String, val title: String, val text: String, val time: Long, val icon: Bitmap?, val pkg: String = "", val pi: android.app.PendingIntent? = null, val actions: List<NAction> = emptyList(), val bigPic: Bitmap? = null)
 
 /** Notifications read through the notification listener, drawn by the wallpaper on the lock screen only. */
 object NotifState {
@@ -74,7 +76,22 @@ object NotifState {
                 val text = (ex.getCharSequence(Notification.EXTRA_TEXT) ?: ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: "").toString().trim()
                 if (title.isEmpty() && text.isEmpty()) continue
                 val app = try { l.packageManager.getApplicationLabel(l.packageManager.getApplicationInfo(sbn.packageName, 0)).toString() } catch (e: Throwable) { sbn.packageName }
-                list.add(NItem(sbn.key, app, title, text, sbn.postTime, iconFor(l, sbn.packageName), sbn.packageName, n.contentIntent))
+                val acts = ArrayList<NAction>()
+                try {
+                    val na = n.actions
+                    if (na != null) for (a in na) {
+                        val t = a.title?.toString()?.trim().orEmpty()
+                        if (t.isNotEmpty() && acts.size < 3) acts.add(NAction(t, a.actionIntent))
+                    }
+                } catch (e: Throwable) {}
+                var big: Bitmap? = null
+                try {
+                    @Suppress("DEPRECATION") val bp = ex.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)
+                    if (bp != null && bp.width > 0 && bp.height > 0) {
+                        big = if (bp.width > 240) Bitmap.createScaledBitmap(bp, 240, Math.max(1, bp.height * 240 / bp.width), true) else bp
+                    }
+                } catch (e: Throwable) {}
+                list.add(NItem(sbn.key, app, title, text, sbn.postTime, iconFor(l, sbn.packageName), sbn.packageName, n.contentIntent, acts, big))
             }
             list.sortByDescending { it.time }
             items = list.take(12)
