@@ -234,7 +234,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
         var dismissFired = false
         var lastLatestKey = ""
         var stackIdx = 0
-        var collapsedTop = 1220f
+        var collapsedTop = 1112f
         var expandedTop = 330f
         var expandedH = 66f
         var rowsH = 0f
@@ -288,7 +288,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private var contentH = 0f
 
     private val cw = 648f; private val cardH = 116f; private val gap = 14f
-    private val frontTop = 1220f
+    private val frontTop = 1112f
     private val listTop = 330f; private val viewBottom = 1400f
     private val headerH = 66f; private val rowH = 78f; private val actH = 64f; private val padB = 14f
     private val btnL = RectF(46f, 1420f, 146f, 1520f)
@@ -359,10 +359,10 @@ class LockCardsView(ctx: Context) : View(ctx) {
             val st = gStates.getOrPut(g.pkg) { GState() }
             if (isNew) {
                 newPkgs.add(g.pkg)
-                if (warmed) { st.dy.snap(140f); st.dy.setTarget(0f); st.entranceAt = now }
+                if (warmed) { st.dy.snap(-170f); st.dy.setTarget(0f); st.entranceAt = now }
             } else if (st.lastLatestKey != g.latest.key && warmed) {
                 st.leaving = false; st.dismissFired = false; st.dx.snap(0f)
-                st.dy.snap(36f); st.dy.setTarget(0f); st.entranceAt = now
+                st.dy.snap(-170f); st.dy.setTarget(0f); st.entranceAt = now
             }
             st.lastLatestKey = g.latest.key
             for (it in g.items) {
@@ -388,7 +388,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
             val st = gStates[g.pkg] ?: continue
             st.stackIdx = idx
             if (!st.leaving) idx++
-            st.collapsedTop = frontTop - 36f * Math.min(st.stackIdx, 2)
+            st.collapsedTop = frontTop + 36f * Math.min(st.stackIdx, 2)
         }
         var y = listTop - scroll
         var total = 0f
@@ -652,7 +652,7 @@ class LockCardsView(ctx: Context) : View(ctx) {
     private fun groupAlpha(st: GState, e: Float): Float {
         val cA = when (st.stackIdx) { 0 -> 1f; 1 -> 0.97f; 2 -> 0.94f; else -> 0f }
         val base = lerp(cA, 1f, e)
-        val ent = 1f - (st.dy.value / 140f).coerceIn(0f, 1f) * 0.85f
+        val ent = 1f - (Math.abs(st.dy.value) / 170f).coerceIn(0f, 1f) * 0.85f
         val dis = if (st.dx.value < 0f) (1f + st.dx.value / 760f).coerceIn(0f, 1f) else 1f
         return (base * ent * dis).coerceIn(0f, 1f)
     }
@@ -792,16 +792,18 @@ class LockCardsView(ctx: Context) : View(ctx) {
             c.drawText(TextUtils.ellipsize(if (latest.text.isNotBlank()) latest.text else g.app, bodyP, bw, TextUtils.TruncateAt.END).toString(), tx, r.top + 88f, bodyP)
             c.drawText(ago(latest.time), r.right - 26f, r.top + 40f, metaP)
         } else {
-            val ir = RectF(r.left + 20, r.top + 1, r.left + 54, r.top + 35)
+            // peeks hang below the front card: content is bottom-anchored in the visible strip
+            val ir = RectF(r.left + 20, r.bottom - 35, r.left + 54, r.bottom - 1)
             drawIcon(c, g.icon, ir, 9f)
             val ax = r.left + 64f
+            val base = r.bottom - 11f
             val appT = TextUtils.ellipsize(g.app, peekAppP, 200f, TextUtils.TruncateAt.END).toString()
-            c.drawText(appT, ax, r.top + 25f, peekAppP)
+            c.drawText(appT, ax, base, peekAppP)
             val sub = if (g.count > 1) "${g.count} Notifications" else latest.text
             val sx = ax + peekAppP.measureText(appT) + 10f
             val sw = r.right - 70f - sx
-            if (sw > 30f) c.drawText(TextUtils.ellipsize(sub, peekSubP, sw, TextUtils.TruncateAt.END).toString(), sx, r.top + 25f, peekSubP)
-            c.drawText(ago(latest.time), r.right - 24f, r.top + 25f, peekTimeP)
+            if (sw > 30f) c.drawText(TextUtils.ellipsize(sub, peekSubP, sw, TextUtils.TruncateAt.END).toString(), sx, base, peekSubP)
+            c.drawText(ago(latest.time), r.right - 24f, base, peekTimeP)
         }
         c.restore()
         c.restoreToCount(sc)
