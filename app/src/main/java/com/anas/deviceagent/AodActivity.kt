@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
@@ -313,6 +314,13 @@ class AodActivity : Activity() {
         h.postDelayed(dimBack, 6000)
     }
 
+    /** Manual black-waiting only: lift brightness just enough for the faint
+     *  charging ring to be visible for its few seconds, then back to true 0. */
+    fun chargeGlowBrightness(on: Boolean) {
+        if (!view.waiting) return
+        window.attributes = window.attributes.also { it.screenBrightness = if (on) 0.02f else 0f }
+    }
+
     /** Manual mode: a clean tap on the black screen shows the Always-On content. */
     private fun reveal() {
         view.reveal()
@@ -398,6 +406,42 @@ class AodView(ctx: Context) : View(ctx) {
     private val battRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { readBattery(i); invalidate() }
     }
+    // Manual black-waiting only: on plug-in, a faint charging ring shows for ~4s
+    // to confirm charging started, then the screen returns to pure black. It
+    // never reveals the content and never interferes with the clean-tap logic.
+    private var glowUntil = 0L
+    private val glowEnd = Runnable {
+        glowUntil = 0L
+        AodActivity.inst?.chargeGlowBrightness(false)
+        invalidate()
+    }
+    private val powerRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            if (!waiting) return
+            when (i?.action) {
+                Intent.ACTION_POWER_CONNECTED -> {
+                    if (!ChargePrefs.on(context)) return
+                    readBattery(null)
+                    glowUntil = SystemClock.uptimeMillis() + 4000
+                    AodActivity.inst?.chargeGlowBrightness(true)
+                    h.removeCallbacks(glowEnd); h.postDelayed(glowEnd, 4000)
+                    invalidate()
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    if (glowUntil > 0L) { h.removeCallbacks(glowEnd); glowEnd.run() }
+                }
+            }
+        }
+    }
+    private fun registerPower() {
+        try {
+            context.registerReceiver(powerRx, IntentFilter(Intent.ACTION_POWER_CONNECTED).also { it.addAction(Intent.ACTION_POWER_DISCONNECTED) })
+        } catch (e: Throwable) {}
+    }
+    private fun unregisterPower() {
+        h.removeCallbacks(glowEnd); glowUntil = 0L
+        try { context.unregisterReceiver(powerRx) } catch (e: Throwable) {}
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
@@ -427,7 +471,7 @@ class AodView(ctx: Context) : View(ctx) {
 
     fun start() {
         running = true
-        if (!waiting) startContent()
+        if (waiting) registerPower() else startContent()
     }
     private fun startContent() {
         try { context.registerReceiver(battRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (e: Throwable) {}
@@ -437,6 +481,7 @@ class AodView(ctx: Context) : View(ctx) {
     fun reveal() {
         if (!waiting) return
         waiting = false
+        unregisterPower()
         if (running) startContent()
         invalidate()
     }
@@ -447,11 +492,13 @@ class AodView(ctx: Context) : View(ctx) {
         runT = -1f
         h.removeCallbacks(tick); h.removeCallbacks(anim)
         try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
+        if (running) registerPower()
         invalidate()
     }
     fun stop() {
         running = false
         h.removeCallbacks(tick); h.removeCallbacks(anim)
+        unregisterPower()
         try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
     }
 
@@ -476,7 +523,17 @@ class AodView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Color.BLACK)
-        if (waiting) return   // static black frame: nothing else is drawn or scheduled
+        if (waiting) {
+            // Pure black, except the faint charging ring for ~4s after plug-in.
+            if (glowUntil > SystemClock.uptimeMillis()) {
+                c.save(); LockDesign.apply(c, width, height)
+                ChargeDraw.ring(c, 360f, 780f, 120f, 8f, battLevel, 1f, 115, 110)
+                txt.typeface = Typeface.DEFAULT_BOLD; txt.textAlign = Paint.Align.CENTER; txt.textSize = 44f; txt.color = Color.WHITE; txt.alpha = 97
+                c.drawText("$battLevel%", 360f, 958f, txt)
+                c.restore()
+            }
+            return
+        }
         c.save(); LockDesign.apply(c, width, height)
         val cal = Calendar.getInstance()
         val sh = shifts[cal.get(Calendar.MINUTE) % shifts.size]
@@ -572,16 +629,9 @@ class AodView(ctx: Context) : View(ctx) {
 
     private fun drawCharging(c: Canvas) {
         val cx = 360f; val cy = 1180f; val r = 80f
-        stroke.strokeWidth = 8f; stroke.color = Color.WHITE; stroke.alpha = 45
-        c.drawCircle(cx, cy, r, stroke)
-        stroke.color = Color.rgb(52, 199, 89); stroke.alpha = 180
-        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 360f * battLevel / 100f, false, stroke)
-        fill.color = Color.rgb(52, 199, 89); fill.alpha = 180
-        val bolt = android.graphics.Path().apply {
-            moveTo(cx + 12f, cy - 50f); lineTo(cx - 28f, cy + 8f); lineTo(cx - 2f, cy + 8f)
-            lineTo(cx - 12f, cy + 50f); lineTo(cx + 28f, cy - 8f); lineTo(cx + 2f, cy - 8f); close()
-        }
-        c.drawPath(bolt, fill)
+        // Same ring/bolt drawing as the lock screen (ChargeDraw), same geometry
+        // and alphas as the v112 ring it replaces.
+        ChargeDraw.ring(c, cx, cy, r, 8f, battLevel, 1f, 180, 64, boltHalfH = 50f)
         txt.typeface = Typeface.DEFAULT; txt.textAlign = Paint.Align.CENTER; txt.textSize = 24f; txt.color = Color.WHITE; txt.alpha = 150
         c.drawText("$battLevel% • Charging", cx, cy + 125f, txt)
     }
