@@ -46,28 +46,33 @@ object LockSetup {
     fun startService(c: Context) {
         try { val i = Intent(c, LockService::class.java); if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Throwable) { log(c, "service start failed: ${e.javaClass.simpleName}") }
     }
-    private fun viaApp(c: Context): Boolean = try {
-        c.startActivity(Intent(c, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("sleep", true))
+    private fun viaApp(c: Context, wake: Boolean = false): Boolean = try {
+        c.startActivity(Intent(c, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("sleep", true).putExtra("wake", wake))
         true
     } catch (e: Throwable) { log(c, "startActivity failed: ${e.javaClass.simpleName} ${e.message?.take(70)}"); false }
 
-    /** Tries the in-app start first (works with the overlay permission), then Shizuku "am start" as a second path. */
-    fun show(c: Context, viaShizuku: Boolean) {
+    /** Tries the in-app start first (works with the overlay permission), then Shizuku "am start" as a second path.
+     *  [wake] makes the lock activity turn the display on (power pressed on the manual black screen). */
+    fun show(c: Context, viaShizuku: Boolean, wake: Boolean = false) {
         val ov = try { android.provider.Settings.canDrawOverlays(c) } catch (e: Throwable) { false }
-        if (ov && viaApp(c)) { log(c, "launched via app (overlay permission)"); return }
+        if (ov && viaApp(c, wake)) { log(c, "launched via app (overlay permission)"); return }
         if (viaShizuku && Sh.granted()) {
             Thread {
                 try {
-                    val r = Sh.exec(listOf("am", "start", "-n", "com.anas.deviceagent/.LockActivity", "--ez", "sleep", "true"), 8, 300)
+                    val cmd = mutableListOf("am", "start", "-n", "com.anas.deviceagent/.LockActivity", "--ez", "sleep", "true")
+                    if (wake) { cmd.add("--ez"); cmd.add("wake"); cmd.add("true") }
+                    val r = Sh.exec(cmd, 8, 300)
                     val bad = !r.startsWith("exit=0") || r.contains("Exception") || r.contains("Error:")
-                    if (bad && viaApp(c)) log(c, "shizuku failed, app start sent: " + r.replace("\n", " ").take(60))
+                    if (bad && viaApp(c, wake)) log(c, "shizuku failed, app start sent: " + r.replace("\n", " ").take(60))
                     else log(c, "shizuku: " + r.replace("\n", " ").take(80))
-                } catch (e: Throwable) { viaApp(c); log(c, "shizuku error ${e.javaClass.simpleName}, app start sent") }
+                } catch (e: Throwable) { viaApp(c, wake); log(c, "shizuku error ${e.javaClass.simpleName}, app start sent") }
             }.start()
             return
         }
-        if (viaApp(c)) log(c, "launched via app (no overlay, no shizuku)")
+        if (viaApp(c, wake)) log(c, "launched via app (no overlay, no shizuku)")
     }
+    /** Power pressed on the manual black screen: bring the lock screen up and turn the display on. */
+    fun showWake(c: Context) = show(c, true, true)
     /** Sets his photo as the system LOCK wallpaper only (home wallpaper is never touched), once per photo version. */
     fun applyLockWallpaper(c: Context) {
         val pr = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
@@ -157,6 +162,7 @@ class LockActivity : Activity(), SensorEventListener {
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true) } else {
             @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
+        applyWake(intent)
         window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         LockAssets.quickPhoto(this)
@@ -212,7 +218,16 @@ class LockActivity : Activity(), SensorEventListener {
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
     override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) { immersive(); if (hidden && !AodState.active) scheduleEntrance() } }
-    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); setIntent(i); cards.items = visibleItems(); val pm = getSystemService(Context.POWER_SERVICE) as PowerManager; if (pm.isInteractive && hidden && !AodState.active) scheduleEntrance() }
+    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); setIntent(i); applyWake(i); cards.items = visibleItems(); val pm = getSystemService(Context.POWER_SERVICE) as PowerManager; if (pm.isInteractive && hidden && !AodState.active) scheduleEntrance() }
+
+    /** Only the manual-mode power wake may turn the display on; every sleep launch
+     *  clears it again so the lock screen can never light the screen by itself. */
+    private fun applyWake(i: Intent?) {
+        val wake = i?.getBooleanExtra("wake", false) == true
+        if (Build.VERSION.SDK_INT >= 27) setTurnScreenOn(wake)
+        if (wake) window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+    }
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
@@ -579,7 +594,9 @@ class LockService : android.app.Service() {
             if (near && !AodState.pocketNear) {
                 proxFarPending?.let { proxH.removeCallbacks(it) }; proxFarPending = null
                 if (proxNearPending == null) {
-                    val r = Runnable { proxNearPending = null; AodState.pocketNear = true; AodState.finishIfShowing() }
+                    // In the pocket the Always-On activity finishes, which releases
+                    // keep-screen-on so the display sleeps for real.
+                    val r = Runnable { proxNearPending = null; AodState.pocketNear = true; AodState.waiting = false; AodState.finishIfShowing() }
                     proxNearPending = r; proxH.postDelayed(r, 1200)
                 }
             } else if (!near && AodState.pocketNear) {
@@ -587,7 +604,12 @@ class LockService : android.app.Service() {
                 if (proxFarPending == null) {
                     val r = Runnable {
                         proxFarPending = null; AodState.pocketNear = false
-                        if (AodState.cycleActive && !AodState.showing && AodState.canShow(this@LockService)) AodState.launch(this@LockService, false)
+                        if (AodState.cycleActive && !AodState.showing) {
+                            // Manual mode returns to the black screen, never straight to content.
+                            if (AodPrefs.manual(this@LockService)) {
+                                if (AodState.canShowManual(this@LockService)) AodState.launch(this@LockService, false, true)
+                            } else if (AodState.canShow(this@LockService)) AodState.launch(this@LockService, false)
+                        }
                     }
                     proxFarPending = r; proxH.postDelayed(r, 900)
                 }
@@ -627,12 +649,52 @@ class LockService : android.app.Service() {
             if (i?.action == Intent.ACTION_SCREEN_OFF) {
                 if (!LockSetup.enabled(this@LockService)) { LockSetup.log(this@LockService, "screen off, lock_on is off"); return }
                 LockSetup.log(this@LockService, "screen off, launching")
+                Thread { LockAssets.load(this@LockService) }.start()
+                if (AodPrefs.manual(this@LockService)) {
+                    // Manual mode state machine. AodState still reflects the pre-off
+                    // state here: activity lifecycle callbacks run after this dispatch.
+                    val wasWaiting = AodState.waiting
+                    val aodUp = AodState.showing || AodState.active
+                    when {
+                        AodState.pocketNear && !AodState.showing -> {
+                            // The display slept after the pocket finish: stay in the
+                            // cycle and wait for the pocket exit.
+                            AodState.active = false; AodState.waiting = false; AodState.cycleActive = true
+                            startProximity()
+                            LockSetup.show(this@LockService, true)
+                        }
+                        wasWaiting && aodUp -> {
+                            // Power pressed on the black screen: wake to the lock screen.
+                            AodState.waiting = false; AodState.active = false; AodState.cycleActive = false; AodState.userOff = false
+                            AodState.finishIfShowing()
+                            LockService.showShield(this@LockService); LockService.armAutoOff()
+                            LockSetup.showWake(this@LockService)
+                        }
+                        aodUp -> {
+                            // Power pressed on the Always-On content: back to black-waiting.
+                            AodState.finishIfShowing()
+                            AodState.cycleActive = true; AodState.userOff = false
+                            startProximity()
+                            LockSetup.show(this@LockService, true)
+                            if (AodState.canShowManual(this@LockService)) AodState.launch(this@LockService, false, true)
+                            else { AodState.active = false; LockService.showShield(this@LockService) }
+                        }
+                        else -> {
+                            // Fresh screen-off: enter black-waiting when allowed.
+                            AodState.cycleActive = true; AodState.userOff = false; startProximity()
+                            val willWait = AodState.canShowManual(this@LockService)
+                            if (!willWait) LockService.showShield(this@LockService) else LockService.hideShield(0)
+                            LockSetup.show(this@LockService, true)
+                            if (willWait) AodState.launch(this@LockService, false, true)
+                        }
+                    }
+                    return
+                }
                 val aodWasShowing = AodState.active || AodState.showing
                 if (aodWasShowing) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false } // power pressed on the Always-On screen: stay truly off
                 else { AodState.cycleActive = true; AodState.userOff = false; startProximity() }
                 val aodWillShow = !aodWasShowing && AodState.canShow(this@LockService)
                 if (!aodWillShow) LockService.showShield(this@LockService) else LockService.hideShield(0)
-                Thread { LockAssets.load(this@LockService) }.start()
                 LockSetup.show(this@LockService, true)
                 if (aodWillShow) AodState.launch(this@LockService, false)
             }
