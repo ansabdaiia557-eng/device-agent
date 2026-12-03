@@ -126,6 +126,10 @@ object IconBitmapCache {
 object OutgoingLaunch {
     var activePackage: String? by mutableStateOf(null)
     var landingPackage: String? by mutableStateOf(null)
+
+    /** Uptime of the current launch; the home surface keys its
+     *  choreography (icon fade, depth pull-back) off this instant. */
+    var launchStartMs: Long = 0L
 }
 
 fun launchApp(
@@ -142,6 +146,7 @@ fun launchApp(
     // Mark the outgoing launch only now that we know the app exists.
     OutgoingLaunch.activePackage = packageName
     OutgoingLaunch.landingPackage = null
+    OutgoingLaunch.launchStartMs = android.os.SystemClock.uptimeMillis()
     val options = when {
         sourceView != null && sourceRect != null && sourceRect.width() > 0 ->
             // Icon-to-window flight: the target window grows out of the
