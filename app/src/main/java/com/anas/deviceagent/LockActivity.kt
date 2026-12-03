@@ -133,6 +133,7 @@ class LockActivity : Activity(), SensorEventListener {
     private lateinit var clock: LockClockView
     private lateinit var dateV: LockClockView
     private lateinit var batV: LockBatteryView
+    private lateinit var chargeV: LockChargeView
     private lateinit var musicV: LockMusicView
     private var hitMusic = 0
     private var musicMode = 0
@@ -188,6 +189,7 @@ class LockActivity : Activity(), SensorEventListener {
         stage.addView(dim)
         cards = LockCardsView(this).also { stage.addView(it) }
         musicV = LockMusicView(this).also { stage.addView(it) }
+        chargeV = LockChargeView(this).also { stage.addView(it) }
         val root = FrameLayout(this); root.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         immersive()
@@ -231,7 +233,7 @@ class LockActivity : Activity(), SensorEventListener {
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV, chargeV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
         unlockSpring.snap(0f)
         cards.resetStates(); applyExpand(0f); unlocking = false
     }
@@ -251,12 +253,12 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); chargeV.onHide(); chargeV.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
     }
 
     private fun layers(on: Boolean) {
         val t = if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV)) v.setLayerType(t, null)
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV, chargeV)) v.setLayerType(t, null)
     }
 
     /** iPhone-style sequence: photo, then clock, then date, then the cards rise as one drawer. All on the GPU (alpha and translation only). */
@@ -264,8 +266,8 @@ class LockActivity : Activity(), SensorEventListener {
         hidden = false; resetStage()
         val dp = resources.displayMetrics.density
         layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f
-        musicV.start(); batV.start()
+        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f; chargeV.alpha = 0f
+        musicV.start(); batV.start(); chargeV.onShow()
         LockService.hideShield(40)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp
@@ -277,6 +279,7 @@ class LockActivity : Activity(), SensorEventListener {
             addUpdateListener { entOff = it.animatedValue as Float; clock.translationY = py + entOff }; start() }
         dateV.animate().alpha(1f).translationY(0f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         batV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
+        chargeV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         musicV.animate().alpha(1f).setStartDelay(330).setDuration(300).setInterpolator(ease).start()
         cards.alpha = 1f
         cards.playEntrance()
@@ -318,6 +321,7 @@ class LockActivity : Activity(), SensorEventListener {
         clock.alpha = 1f - 0.2f * e
         dateV.alpha = 1f - e
         batV.alpha = 1f - e
+        chargeV.expandFade = 1f - e; chargeV.invalidate()
         musicV.fade = 1f - e; musicV.invalidate()
         if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
     }
