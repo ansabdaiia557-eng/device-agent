@@ -172,7 +172,7 @@ object LockNotificationStore {
     }
 
     fun remove(key: String) {
-        items = items.filterNot { it.key != key }
+        items = items.filterNot { it.key == key }
     }
 }
 
@@ -409,7 +409,7 @@ class LockScreenService : Service() {
             nm.createNotificationChannel(
                 NotificationChannel(
                     channelId,
-                    "Layar Kunci",
+                    "شاشة القفل",
                     NotificationManager.IMPORTANCE_LOW
                 )
             )
@@ -676,10 +676,7 @@ fun LockScreenContent(
     var dragTotal by remember { mutableStateOf(0f) }
     val sceneOffset by animateFloatAsState(
         targetValue = if (dragging) dragTotal.coerceIn(-110f, 0f) else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = IosMotion.SheetMomentum,
         label = "lockSceneOffset"
     )
 
@@ -796,14 +793,14 @@ fun LockScreenContent(
                     !notifAccessGranted -> {
                         LockGlassCard(glassStyleIs26, cfg.glassIntensity) {
                             Text(
-                                text = "Notifikasi",
+                                text = "الإشعارات",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
                             )
                             Text(
-                                text = "Izin akses notifikasi belum diberikan — " +
-                                    "aktifkan di Pengaturan launcher › Layar Kunci.",
+                                text = "إذن الوصول للإشعارات مش متاح — " +
+                                    "فعّله من إعدادات اللانشر › شاشة القفل.",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.85f)
                             )
@@ -812,7 +809,7 @@ fun LockScreenContent(
                     notifications.isEmpty() -> {
                         LockGlassCard(glassStyleIs26, cfg.glassIntensity) {
                             Text(
-                                text = "Tidak ada notifikasi",
+                                text = "مفيش إشعارات",
                                 fontSize = 13.sp,
                                 color = Color.White.copy(alpha = 0.9f),
                                 textAlign = TextAlign.Center,
@@ -913,15 +910,6 @@ private fun LockGlassCard(
                     Color(0xFF1C1C1E).copy(alpha = 0.88f)
                 }
             )
-            .border(
-                1.dp,
-                if (glassStyleIs26) {
-                    Color.White.copy(alpha = 0.18f + 0.30f * intensity)
-                } else {
-                    Color.White.copy(alpha = 0.10f)
-                },
-                shape
-            )
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         content()
@@ -1015,15 +1003,6 @@ private fun LockShortcutButton(
                     else -> Color.Black.copy(alpha = 0.45f)
                 }
             )
-            .border(
-                1.dp,
-                if (glassStyleIs26) {
-                    Color.White.copy(alpha = 0.25f + 0.25f * intensity)
-                } else {
-                    Color.White.copy(alpha = 0.12f)
-                },
-                RoundedCornerShape(50)
-            )
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -1093,7 +1072,6 @@ fun LockPreview(
             .fillMaxWidth()
             .height(280.dp)
             .clip(shape)
-            .border(1.dp, Color.Black.copy(alpha = 0.08f), shape)
     ) {
         Box(
             Modifier
