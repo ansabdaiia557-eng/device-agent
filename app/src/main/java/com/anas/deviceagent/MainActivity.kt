@@ -60,6 +60,9 @@ class MainActivity : Activity() {
         }
 
     override fun onCreate(b: Bundle?) {
+        // Launcher privileged toggles (Wi-Fi/data/airplane/Bluetooth)
+        // run through Shizuku when it is live; see ShizukuShellBridge.
+        net.adnan120hz.launcher.ShellBridgeRegistry.bridge = ShizukuShellBridge
         LockSetup.cleanupOnce(applicationContext)
         super.onCreate(b)
         val prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
