@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.animation.togetherWith
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,12 +49,40 @@ import androidx.core.content.ContextCompat
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Privileged-toggle bridge: the host app implements it with
+        // Shizuku; load reflectively so the library stays decoupled.
+        // Absent bridge = tiles use their in-place panel fallbacks.
+        try {
+            val cls = Class.forName("com.anas.deviceagent.ShizukuShellBridge")
+            val inst = cls.getField("INSTANCE").get(null) as ShellBridge
+            ShellBridgeRegistry.bridge = inst
+        } catch (e: Throwable) {
+            // No host bridge in this build; fallbacks apply.
+        }
         // Device Agent integration: show the system wallpaper behind
         // the launcher instead of a built-in gradient.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         setContent {
-            LauncherApp()
+            // Cairo everywhere: Material3 type scale + default text
+            // style, so every Text in the launcher typesets in
+            // Cairo (falls back to the system font only if the
+            // embedded font ever fails to decode).
+            val cairoFamily = remember { CairoFont.family(this@MainActivity) }
+            androidx.compose.material3.MaterialTheme(
+                typography = remember {
+                    CairoFont.typography(this@MainActivity)
+                }
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalTextStyle provides
+                        androidx.compose.ui.text.TextStyle(
+                            fontFamily = cairoFamily
+                        )
+                ) {
+                    LauncherApp()
+                }
+            }
         }
     }
 }
@@ -126,7 +155,22 @@ fun OnboardingFlow(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            when (step) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    val dir = if (targetState >= initialState) 1 else -1
+                    (androidx.compose.animation.slideInHorizontally(
+                        IosMotion.iosSpring<androidx.compose.ui.unit.IntOffset>(0.5f, 0.85f)
+                    ) { it * dir / 3 } +
+                        androidx.compose.animation.fadeIn(IosMotion.Snappy)) togetherWith
+                        (androidx.compose.animation.slideOutHorizontally(
+                            IosMotion.iosSpring<androidx.compose.ui.unit.IntOffset>(0.5f, 0.85f)
+                        ) { -it * dir / 3 } +
+                            androidx.compose.animation.fadeOut(IosMotion.Snappy))
+                },
+                label = "onboardingStep"
+            ) { currentStep ->
+            when (currentStep) {
                 0 -> {
                     Text("لانشر آيفون", fontSize = 34.sp, color = Color.White)
                     Spacer(modifier = Modifier.height(16.dp))
@@ -169,7 +213,7 @@ fun OnboardingFlow(
                     // account. Real follow state can NOT be verified
                     // automatically; this is an honor-system confirmation.
                     Text(
-                        "Fitur Khusus Terkunci",
+                        "ميزة خاصة مقفولة",
                         fontSize = 24.sp,
                         color = Color.White,
                         textAlign = TextAlign.Center
@@ -183,7 +227,7 @@ fun OnboardingFlow(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        "Follow dulu TikTok developer buat membuka fitur ini.",
+                        "تابع مطوّر تيك توك عشان تفتح الميزة دي.",
                         fontSize = 14.sp,
                         color = Color.White.copy(alpha = 0.9f),
                         textAlign = TextAlign.Center
@@ -195,7 +239,7 @@ fun OnboardingFlow(
                             context.startActivity(intent)
                         }
                     ) {
-                        Text("Buka TikTok & Follow")
+                        Text("افتح تيك توك وتابع")
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     OutlinedButton(
@@ -204,11 +248,11 @@ fun OnboardingFlow(
                             step = 3
                         }
                     ) {
-                        Text("Saya sudah follow", color = Color.White)
+                        Text("تابعت خلاص", color = Color.White)
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        "Lewati",
+                        "تخطي",
                         fontSize = 14.sp,
                         color = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier
@@ -220,6 +264,7 @@ fun OnboardingFlow(
                 else -> {
                     PermissionsIntroStep(onDone = onFinish)
                 }
+            }
             }
         }
     }
@@ -350,11 +395,17 @@ private fun PermissionIntroRow(
     granted: Boolean,
     onManage: () -> Unit
 ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        ClockGlassSurface(
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.matchParentSize(),
+            whiteTint = 0.20f,
+            darkShade = 0.04f,
+            shadowElevation = 6f
+        )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.30f))
             .padding(14.dp)
     ) {
         Text(
@@ -381,5 +432,6 @@ private fun PermissionIntroRow(
                 Text("فعّل الإذن ده")
             }
         }
+    }
     }
 }
