@@ -283,6 +283,8 @@ class MainActivity : Activity() {
             addView(lockCb)
             addView(TextView(this@MainActivity).apply { text = "الشاشة الدائمة (Always-On)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة مفعّلة"; isChecked = prefs.getBoolean("aod_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_on", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة اليدوية"; isChecked = prefs.getBoolean("aod_manual", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_manual", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
+            addView(TextView(this@MainActivity).apply { text = "الشاشة تفضل سودا وما تنوّرش مع الرسايل؛ لمسة تعرض الشاشة الدائمة، ولمسة تانية تفتح شاشة القفل"; textSize = 12f })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "إطفاء تلقائي في الجيب"; isChecked = prefs.getBoolean("aod_pocket", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pocket", on).apply() } })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "تنبيه أخضر عند وصول إشعار"; isChecked = prefs.getBoolean("aod_pulse", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pulse", on).apply() } })
             fun aodBar(label: String, key: String, def: Int) {
