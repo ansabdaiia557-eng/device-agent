@@ -1,23 +1,30 @@
 package net.adnan120hz.launcher
 
 import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.net.Uri
-import android.os.Build
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,8 +32,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,51 +50,44 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * Control Center overlay panel (slides down over the home screen),
- * redesigned in 0.7.0 from the user's reference screenshots:
+ * Control Center (Device Agent redesign): a floating borderless
+ * clock-glass panel over a blurred, slightly darkened home screen.
+ * One progress scalar (owned by Home) drives panel travel, scale,
+ * scrim and the home blur behind it; the panel is finger-tracked
+ * both ways and released with velocity projection.
  *
- *  - iOS 26 (Liquid Glass): connectivity squircle with four round glass
- *    buttons (blue when on), squircle music card, two big white circles
- *    (orientation lock, Do Not Disturb) and two tall glass capsules
- *    (brightness, volume) filled from the bottom, then a grid of small
- *    glass circles.
- *  - iOS 18: same real layout, classic skins — smaller radii, darker
- *    opaque tiles, blue/ash circles, small labels under the small
- *    circles. GLOBAL RULE (user, 0.7.0): style iOS 18 = absolutely no
- *    glass anywhere in this panel; style iOS 26 = glass on.
- *
- * Honesty rules: every visible control DOES something real.
- * - Flashlight = real torch toggle (CameraManager).
- * - Brightness capsule = real system brightness (WRITE_SETTINGS);
- *   without that grant a tap routes to the grant screen.
- * - Volume capsule = real media volume (AudioManager, no grant needed).
- * - Orientation lock = real ACCELEROMETER_ROTATION write (same grant
- *   as brightness); Do Not Disturb = real interruption filter when
- *   policy access is granted, otherwise routes to that grant.
- * - Wi-Fi / Bluetooth / Airplane cannot be flipped by a third-party app
- *   on modern Android, so those circles open the matching system panel.
- * - Small circles open the real device apps (camera26/system camera,
- *   calculator, clock, OEM settings) — hidden when the target doesn't
- *   exist, never dummy.
+ * Every control is real:
+ *  - Connectivity cluster ALWAYS shows airplane / mobile data /
+ *    Wi-Fi / Bluetooth with live states (broadcast receivers +
+ *    content observer, never stale). Toggles run through the
+ *    Shizuku shell bridge when live — one tap, optimistic state
+ *    confirmed by the receivers — else fall back to in-place
+ *    system panels / dialogs, never a dump into Settings.
+ *  - Flashlight = CameraManager torch. Brightness/volume = glass
+ *    sliders wired to the real system values. Rotation lock =
+ *    Settings.System. DND = NotificationManager policy. Location
+ *    = shell toggle or location settings. Shortcuts open real apps.
  */
 @Composable
 fun ControlCenterPanel(
@@ -95,165 +95,154 @@ fun ControlCenterPanel(
     glassEnabled: Boolean,
     tier: PerfTier,
     screenHeight: Dp,
+    progress: Float,
+    onProgressDrag: (Float) -> Unit,
+    onRelease: (Float) -> Unit,
     onClose: () -> Unit,
     onLockNow: () -> Unit
 ) {
     val glass = style == CcStyle.IOS26
-    // 0.8.0 iOS behaviour: swipe the panel itself up to dismiss it (the
-    // backdrop tap stays as the second way out).
-    var panelDragUpPx by remember { mutableFloatStateOf(0f) }
-    val panelShape = RoundedCornerShape(
-        topStart = 0.dp, topEnd = 0.dp,
-        bottomStart = if (glass) 40.dp else 26.dp,
-        bottomEnd = if (glass) 40.dp else 26.dp
-    )
+    val density = LocalDensity.current
+    var panelHeightPx by remember { mutableIntStateOf(1) }
+    val statusTopDp = with(density) {
+        androidx.compose.foundation.layout.WindowInsets.statusBars
+            .getTop(this).toDp()
+    }
+    val topMarginPx = with(density) { (statusTopDp + 54.dp).toPx() }
+    val entered = progress > 0.05f
+
     Box(modifier = Modifier.fillMaxSize()) {
+        // Scrim over the (caller-blurred) home screen.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
-                .clickable { onClose() }
+                .background(Color.Black.copy(alpha = 0.22f * progress))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onClose() }
         )
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp)
                 .offset {
-                    androidx.compose.ui.unit.IntOffset(
+                    IntOffset(
                         0,
-                        panelDragUpPx.roundToInt()
+                        (topMarginPx - (1f - progress) *
+                            (panelHeightPx + topMarginPx)).roundToInt()
                     )
                 }
-                .clip(panelShape)
-                .pointerInput(onClose) {
-                    detectVerticalDragGestures(
-                        onDragEnd = {
-                            if (panelDragUpPx < -60f) onClose()
-                            panelDragUpPx = 0f
-                        },
-                        onDragCancel = { panelDragUpPx = 0f }
-                    ) { _, dragAmount ->
-                        panelDragUpPx = (panelDragUpPx + dragAmount)
-                            .coerceAtMost(0f)
-                    }
+                .graphicsLayer {
+                    val s = 0.97f + 0.03f * progress
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                    alpha = (progress * 1.6f).coerceIn(0f, 1f)
                 }
+                .onSizeChanged { panelHeightPx = it.height.coerceAtLeast(1) }
         ) {
-            Box {
-                CcBackdrop(
-                    glass = glass,
-                    tier = tier,
-                    screenHeight = screenHeight,
-                    modifier = Modifier.matchParentSize()
+            val shape = RoundedCornerShape(40.dp)
+            if (glass) {
+                ClockGlassSurface(
+                    shape = shape,
+                    modifier = Modifier.matchParentSize(),
+                    whiteTint = 0.10f,
+                    darkShade = 0.30f,
+                    shadowElevation = 22f
                 )
-                Column(
-                    modifier = Modifier.padding(
-                        start = 18.dp, end = 18.dp, top = 42.dp, bottom = 20.dp
-                    )
-                ) {
-                    CcTopRow(glass = glass, onLockNow = onLockNow)
-                    Spacer(modifier = Modifier.height(12.dp))
+            } else {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .shadow(16.dp, shape, clip = false)
+                        .clip(shape)
+                        .background(Color(0xFF17171A))
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(panelHeightPx) {
+                        val tracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { tracker.resetTracking() },
+                            onDragEnd = {
+                                val v = tracker.calculateVelocity().y
+                                onRelease(v / panelHeightPx.toFloat())
+                            },
+                            onDragCancel = { onRelease(0f) }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            tracker.addPosition(
+                                change.uptimeMillis, change.position
+                            )
+                            onProgressDrag(
+                                dragAmount / panelHeightPx.toFloat()
+                            )
+                        }
+                    }
+                    .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 18.dp)
+            ) {
+                ModuleEnter(index = 0, entered = entered) {
+                    CcTopRow(glass = glass)
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                ModuleEnter(index = 1, entered = entered) {
                     CcMiddleRow(glass = glass)
-                    Spacer(modifier = Modifier.height(14.dp))
-                    CcSmallGrid(glass = glass, onLockNow = onLockNow)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Versi 0.8.0",
-                        fontSize = 10.sp,
-                        color = if (glass) Color.White.copy(alpha = 0.55f)
-                        else Color(0xFF8E8E93)
-                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                ModuleEnter(index = 2, entered = entered) {
+                    CcShortcutsRow(glass = glass, onLockNow = onLockNow)
                 }
             }
         }
     }
 }
 
+/** Staggered spring entrance for panel modules; settles and stops. */
 @Composable
-private fun CcBackdrop(
-    glass: Boolean,
-    tier: PerfTier,
-    screenHeight: Dp,
-    modifier: Modifier = Modifier
+private fun ModuleEnter(
+    index: Int,
+    entered: Boolean,
+    content: @Composable () -> Unit
 ) {
-    Box(modifier) {
-        when {
-            glass && Build.VERSION.SDK_INT >= 31 -> {
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .requiredHeight(screenHeight)
-                        .blur(tier.blurRadiusDp.dp)
-                ) {
-                    WallpaperBackground(Modifier.fillMaxSize())
-                }
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color(0xFF1A2233).copy(alpha = 0.30f))
-                )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .border(
-                            1.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.50f),
-                                    Color.White.copy(alpha = 0.06f)
-                                )
-                            ),
-                            RoundedCornerShape(
-                                bottomStart = 40.dp, bottomEnd = 40.dp
-                            )
-                        )
-                )
-            }
-            glass -> {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFF3A4A66).copy(alpha = 0.88f),
-                                    Color(0xFF1A2233).copy(alpha = 0.92f)
-                                )
-                            )
-                        )
-                )
-            }
-            else -> {
-                // iOS 18: fully solid, absolutely no glass.
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color(0xFF17171A))
-                )
-            }
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(entered) {
+        if (entered) {
+            delay(index * 40L)
+            anim.animateTo(1f, IosMotion.Snappy)
+        } else {
+            anim.snapTo(0f)
         }
+    }
+    Box(
+        modifier = Modifier.graphicsLayer {
+            alpha = anim.value
+            translationY = (1f - anim.value) * 26f
+            val s = 0.96f + 0.04f * anim.value
+            scaleX = s
+            scaleY = s
+        }
+    ) {
+        content()
     }
 }
 
 // ---------------------------------------------------------------- top row
 
 @Composable
-private fun CcTopRow(glass: Boolean, onLockNow: () -> Unit) {
+private fun CcTopRow(glass: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ConnectivityModule(
-            glass = glass,
-            modifier = Modifier.weight(1f)
-        )
-        MusicModule(
-            glass = glass,
-            modifier = Modifier.weight(1f)
-        )
+        ConnectivityModule(glass = glass, modifier = Modifier.weight(1f))
+        MusicModule(glass = glass, modifier = Modifier.weight(1f))
     }
 }
 
-/** Squircle "glass plate" for iOS 26 / solid plate for iOS 18. */
+/** Clock-glass module plate (borderless, soft shadow). */
 @Composable
 private fun ModulePlate(
     glass: Boolean,
@@ -261,176 +250,254 @@ private fun ModulePlate(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(if (glass) 30.dp else 22.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(
-                if (glass) Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.26f),
-                        Color.White.copy(alpha = 0.13f)
-                    )
-                ) else Brush.verticalGradient(
-                    listOf(Color(0xFF2C2C2E), Color(0xFF232325))
-                )
+    Box(modifier = modifier) {
+        if (glass) {
+            ClockGlassSurface(
+                shape = shape,
+                modifier = Modifier.matchParentSize(),
+                whiteTint = 0.13f,
+                darkShade = 0.16f,
+                shadowElevation = 10f
             )
-            .then(
-                if (glass) {
-                    Modifier.border(
-                        1.dp, Color.White.copy(alpha = 0.35f), shape
-                    )
-                } else {
-                    Modifier
-                }
+        } else {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .shadow(6.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(Color(0xFF2C2C2E))
             )
-            .padding(12.dp)
-    ) {
-        content()
+        }
+        Box(modifier = Modifier.padding(12.dp)) { content() }
     }
 }
 
+/**
+ * Round glass toggle: lit solid colour when on, dim glass when off.
+ * Press answers on pointer-down; colour crossfades on a spring.
+ */
 @Composable
-private fun RoundButton(
+private fun RoundToggle(
     glyph: CcGlyph,
     glass: Boolean,
     active: Boolean,
-    big: Boolean = false,
-    glyphColor: Color? = null,
+    activeColor: Color,
+    glyphColor: Color = Color.White,
+    inactiveGlyphColor: Color = Color.White,
+    size: Dp = 56.dp,
+    glyphSize: Dp = 27.dp,
     onClick: () -> Unit
 ) {
-    val size = if (big) 62.dp else 52.dp
-    val bg = when {
-        glass && active -> Color(0xFF0A84FF)
-        glass -> Color.White.copy(alpha = 0.22f)
-        active -> Color(0xFF0A84FF)
-        else -> Color(0xFF48484A)
-    }
-    // 0.8.0 Liquid Glass interaction rule: interactive glass presses
-    // with a spring scale (down to ~0.92) and bounces back. Applied to
-    // every round CC control; the solid iOS 18 skin keeps the same
-    // physics (iOS presses always respond, glass or not).
-    val interaction = remember {
-        androidx.compose.foundation.interaction.MutableInteractionSource()
-    }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
-        label = "ccPress"
+    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.9f)
+    val bg by animateColorAsState(
+        targetValue = when {
+            active -> activeColor
+            glass -> Color.White.copy(alpha = 0.16f)
+            else -> Color(0xFF48484A)
+        },
+        animationSpec = IosMotion.iosSpring<Color>(0.344f, 1f),
+        label = "toggleBg"
+    )
+    val glyphTint by animateColorAsState(
+        targetValue = if (active) glyphColor else inactiveGlyphColor,
+        animationSpec = IosMotion.iosSpring<Color>(0.344f, 1f),
+        label = "toggleGlyph"
     )
     Box(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                scaleX = jellyX
+                scaleY = jellyY
             }
+            .shadow(
+                elevation = if (active) 10.dp else 5.dp,
+                shape = RoundedCornerShape(50),
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.18f),
+                spotColor = Color.Black.copy(alpha = 0.30f)
+            )
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .then(
-                if (glass) {
-                    Modifier.border(
-                        1.dp,
-                        Color.White.copy(alpha = if (active) 0.25f else 0.30f),
-                        RoundedCornerShape(50)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .clickable(
-                interactionSource = interaction,
+                interactionSource = pressSource,
                 indication = null
             ) { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        CcGlyphIcon(
-            glyph = glyph,
-            color = glyphColor ?: Color.White,
-            modifier = Modifier.size(if (big) 30.dp else 25.dp)
-        )
+        CcGlyphIcon(glyph = glyph, color = glyphTint, modifier = Modifier.size(glyphSize))
     }
 }
 
+/**
+ * Live connectivity states. Broadcast receivers + a content
+ * observer keep every tile truthful; a slow tick re-reads as a
+ * safety net. Optimistic overrides make taps feel instant while
+ * the system catches up (cleared on the next confirmed read).
+ */
 @Composable
 private fun ConnectivityModule(glass: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
+    var wifiOverride by remember { mutableStateOf<Boolean?>(null) }
+    var dataOverride by remember { mutableStateOf<Boolean?>(null) }
+    var btOverride by remember { mutableStateOf<Boolean?>(null) }
+    var airplaneOverride by remember { mutableStateOf<Boolean?>(null) }
+    var hint by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                tick++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+        }
+        try {
+            context.registerReceiver(receiver, filter)
+        } catch (e: Exception) {
+            // receivers are a freshness aid; the tick still covers us
+        }
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                tick++
+            }
+        }
+        try {
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor("mobile_data"), false, observer
+            )
+        } catch (e: Exception) {
+            // observer optional
+        }
+        onDispose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (e: Exception) {
+                // already gone
+            }
+            try {
+                context.contentResolver.unregisterContentObserver(observer)
+            } catch (e: Exception) {
+                // already gone
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             delay(2000)
             tick++
         }
     }
-    val wifiOn = remember(tick) { isWifiEnabled(context) }
-    val btOn = remember(tick) { isBluetoothEnabled(context) }
-    val airplaneOn = remember(tick) { isAirplaneOn(context) }
-    var torchOn by remember { mutableStateOf(false) }
-
-    val cm = remember {
-        context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    }
-    DisposableEffect(cm) {
-        val callback = object : CameraManager.TorchCallback() {
-            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                if (cameraId == torchCameraId(context)) torchOn = enabled
-            }
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay(3500)
+            hint = null
         }
-        cm.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
-        onDispose { cm.unregisterTorchCallback(callback) }
+    }
+
+    val wifiOn = wifiOverride ?: remember(tick) { isWifiEnabled(context) }
+    val dataOn = dataOverride ?: remember(tick) { isMobileDataEnabled(context) }
+    val btOn = btOverride ?: remember(tick) { isBluetoothEnabled(context) }
+    val airplaneOn = airplaneOverride ?: remember(tick) { isAirplaneOn(context) }
+
+    // Confirmed reads clear the optimistic overrides.
+    LaunchedEffect(tick) {
+        wifiOverride = null
+        dataOverride = null
+        btOverride = null
+        airplaneOverride = null
+    }
+
+    fun handleOutcome(outcome: ToggleOutcome, revert: () -> Unit) {
+        when (outcome) {
+            ToggleOutcome.NEEDS_SHIZUKU_PERMISSION -> {
+                revert()
+                hint = "وافق على إذن Shizuku وبعدين دوس تاني"
+            }
+            ToggleOutcome.FALLBACK -> revert()
+            ToggleOutcome.SHELL -> Unit
+        }
     }
 
     ModulePlate(glass = glass, modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RoundButton(
+                RoundToggle(
                     glyph = CcGlyph.PLANE,
                     glass = glass,
                     active = airplaneOn,
+                    activeColor = Color(0xFFFF9F0A),
                     onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        val target = !airplaneOn
+                        airplaneOverride = target
+                        handleOutcome(
+                            toggleAirplane(context, target) { ok ->
+                                if (!ok) airplaneOverride = null
+                                tick++
+                            }
+                        ) { airplaneOverride = null }
                     }
                 )
-                RoundButton(
-                    glyph = CcGlyph.WIFI,
+                RoundToggle(
+                    glyph = CcGlyph.DATA,
                     glass = glass,
-                    active = wifiOn,
+                    active = dataOn,
+                    activeColor = Color(0xFF30D158),
                     onClick = {
-                        context.startActivity(
-                            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        val target = !dataOn
+                        dataOverride = target
+                        handleOutcome(
+                            toggleMobileData(context, target) { ok ->
+                                if (!ok) dataOverride = null
+                                tick++
+                            }
+                        ) { dataOverride = null }
                     }
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RoundButton(
+                RoundToggle(
+                    glyph = CcGlyph.WIFI,
+                    glass = glass,
+                    active = wifiOn,
+                    activeColor = Color(0xFF0A84FF),
+                    onClick = {
+                        val target = !wifiOn
+                        wifiOverride = target
+                        handleOutcome(
+                            toggleWifi(context, target) { ok ->
+                                if (!ok) wifiOverride = null
+                                tick++
+                            }
+                        ) { wifiOverride = null }
+                    }
+                )
+                RoundToggle(
                     glyph = CcGlyph.BLUETOOTH,
                     glass = glass,
                     active = btOn,
+                    activeColor = Color(0xFF0A84FF),
                     onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        val target = !btOn
+                        btOverride = target
+                        handleOutcome(
+                            toggleBluetooth(context, target) { ok ->
+                                if (!ok) btOverride = null
+                                tick++
+                            }
+                        ) { btOverride = null }
                     }
                 )
-                RoundButton(
-                    glyph = CcGlyph.FLASHLIGHT,
-                    glass = glass,
-                    active = torchOn,
-                    glyphColor = if (torchOn) Color(0xFFFFD60A)
-                    else Color.White,
-                    onClick = {
-                        val target = !torchOn
-                        if (setTorch(context, target)) torchOn = target
-                    }
+            }
+            if (hint != null) {
+                Text(
+                    text = hint ?: "",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.9f)
                 )
             }
         }
@@ -450,24 +517,22 @@ private fun MusicModule(glass: Boolean, modifier: Modifier = Modifier) {
     val controller = remember(tick) { activeMediaController(context) }
     val granted = remember(tick) { notificationListenerGranted(context) }
     val ink = Color.White
-    val subInk = if (glass) Color.White.copy(alpha = 0.70f) else Color(0xFFAEAEB2)
+    val subInk = Color.White.copy(alpha = 0.72f)
 
     ModulePlate(glass = glass, modifier = modifier) {
         Column {
             when {
                 !granted -> {
-                    CcGlyphIcon(
-                        CcGlyph.MUSIC_NOTE, ink, Modifier.size(22.dp)
-                    )
+                    CcGlyphIcon(CcGlyph.MUSIC_NOTE, ink, Modifier.size(22.dp))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Musik",
+                        text = "الموسيقى",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = ink
                     )
                     Text(
-                        text = "Butuh izin akses notifikasi buat membaca & mengontrol lagu.",
+                        text = "محتاج إذن الوصول للإشعارات عشان أعرض الأغنية وأتحكم فيها.",
                         fontSize = 11.sp,
                         color = subInk
                     )
@@ -477,25 +542,32 @@ private fun MusicModule(glass: Boolean, modifier: Modifier = Modifier) {
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }) {
-                        Text("Izinkan", fontSize = 12.sp)
+                        Text("اسمح", fontSize = 12.sp)
                     }
                 }
                 controller == null -> {
-                    CcGlyphIcon(
-                        CcGlyph.MUSIC_NOTE, ink, Modifier.size(22.dp)
+                    CcGlyphIcon(CcGlyph.MUSIC_NOTE, ink, Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "مفيش موسيقى شغالة",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ink
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Tidak ada musik yang diputar",
-                        fontSize = 13.sp,
-                        color = subInk
+                    MusicTransportRow(
+                        playing = false,
+                        enabled = false,
+                        onPrev = {},
+                        onPlayPause = {},
+                        onNext = {}
                     )
                 }
                 else -> {
                     val metadata = controller.metadata
                     val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
                         ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-                        ?: "Tidak diketahui"
+                        ?: "غير معروف"
                     val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
                     val art = remember(metadata) {
                         metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
@@ -510,17 +582,14 @@ private fun MusicModule(glass: Boolean, modifier: Modifier = Modifier) {
                                 contentDescription = null,
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(9.dp))
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (glass) Color.White.copy(alpha = 0.25f)
-                                        else Color(0xFF3A3A3C)
-                                    ),
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color.White.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CcGlyphIcon(
@@ -550,47 +619,71 @@ private fun MusicModule(glass: Boolean, modifier: Modifier = Modifier) {
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CcGlyphIcon(
-                            CcGlyph.PREV, ink,
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    controller.transportControls.skipToPrevious()
-                                }
-                                .padding(6.dp)
-                                .size(20.dp)
-                        )
-                        CcGlyphIcon(
-                            if (playing) CcGlyph.PAUSE else CcGlyph.PLAY,
-                            ink,
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    if (playing) controller.transportControls.pause()
-                                    else controller.transportControls.play()
-                                }
-                                .padding(6.dp)
-                                .size(26.dp)
-                        )
-                        CcGlyphIcon(
-                            CcGlyph.NEXT, ink,
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    controller.transportControls.skipToNext()
-                                }
-                                .padding(6.dp)
-                                .size(20.dp)
-                        )
-                    }
+                    MusicTransportRow(
+                        playing = playing,
+                        enabled = true,
+                        onPrev = { controller.transportControls.skipToPrevious() },
+                        onPlayPause = {
+                            if (playing) controller.transportControls.pause()
+                            else controller.transportControls.play()
+                            tick++
+                        },
+                        onNext = { controller.transportControls.skipToNext() }
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MusicTransportRow(
+    playing: Boolean,
+    enabled: Boolean,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    val alpha = if (enabled) 1f else 0.4f
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TransportButton(CcGlyph.PREV, 20.dp, alpha, enabled, onPrev)
+        TransportButton(
+            if (playing) CcGlyph.PAUSE else CcGlyph.PLAY,
+            28.dp, alpha, enabled, onPlayPause
+        )
+        TransportButton(CcGlyph.NEXT, 20.dp, alpha, enabled, onNext)
+    }
+}
+
+@Composable
+private fun TransportButton(
+    glyph: CcGlyph,
+    glyphSize: Dp,
+    alpha: Float,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val (pressSource, pressScale) = rememberPressInteraction(0.88f)
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                this.alpha = alpha
+            }
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                interactionSource = pressSource,
+                indication = null,
+                enabled = enabled
+            ) { onClick() }
+            .padding(6.dp)
+    ) {
+        CcGlyphIcon(glyph, Color.White, Modifier.size(glyphSize))
     }
 }
 
@@ -629,6 +722,21 @@ private fun CcMiddleRow(glass: Boolean) {
         dndAccess && nm.currentInterruptionFilter !=
             NotificationManager.INTERRUPTION_FILTER_ALL
     }
+    val locationOn = remember(tick) { isLocationEnabled(context) }
+
+    var torchOn by remember { mutableStateOf(false) }
+    val cm = remember {
+        context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    }
+    DisposableEffect(cm) {
+        val callback = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == torchCameraId(context)) torchOn = enabled
+            }
+        }
+        cm.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+        onDispose { cm.unregisterTorchCallback(callback) }
+    }
 
     fun openWriteSettingsGrant() {
         context.startActivity(
@@ -644,151 +752,188 @@ private fun CcMiddleRow(glass: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Two big circles: orientation lock + Do Not Disturb.
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigSystemCircle(
-                glyph = CcGlyph.ROTATION_LOCK,
-                glass = glass,
-                active = rotationLocked,
-                onClick = {
-                    if (canWrite) {
-                        try {
-                            Settings.System.putInt(
-                                context.contentResolver,
-                                Settings.System.ACCELEROMETER_ROTATION,
-                                if (rotationLocked) 1 else 0
-                            )
-                        } catch (e: Exception) {
-                            // write refused; state re-reads next tick
-                        }
-                        tick++
-                    } else {
-                        openWriteSettingsGrant()
-                    }
-                }
-            )
-            BigSystemCircle(
-                glyph = CcGlyph.MOON,
-                glass = glass,
-                active = dndOn,
-                onClick = {
-                    if (dndAccess) {
-                        nm.setInterruptionFilter(
-                            if (dndOn) {
-                                NotificationManager.INTERRUPTION_FILTER_ALL
-                            } else {
-                                NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                            }
-                        )
-                        tick++
-                    } else {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
-            )
-        }
-        // Two tall capsules: brightness (left) + volume (right).
+        // Two vertical glass sliders (left, iOS arrangement).
         BrightnessCapsule(glass = glass, canWrite = canWrite, onNeedGrant = {
             openWriteSettingsGrant()
         })
         VolumeCapsule(glass = glass)
+        // 2x2 toggles (right): rotation, DND, flashlight, location.
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RoundToggle(
+                    glyph = CcGlyph.ROTATION_LOCK,
+                    glass = glass,
+                    active = rotationLocked,
+                    activeColor = Color.White,
+                    glyphColor = Color(0xFFFF453A),
+                    size = 62.dp,
+                    glyphSize = 30.dp,
+                    onClick = {
+                        if (canWrite) {
+                            try {
+                                Settings.System.putInt(
+                                    context.contentResolver,
+                                    Settings.System.ACCELEROMETER_ROTATION,
+                                    if (rotationLocked) 1 else 0
+                                )
+                            } catch (e: Exception) {
+                                // write refused; state re-reads next tick
+                            }
+                            tick++
+                        } else {
+                            openWriteSettingsGrant()
+                        }
+                    }
+                )
+                RoundToggle(
+                    glyph = CcGlyph.MOON,
+                    glass = glass,
+                    active = dndOn,
+                    activeColor = Color(0xFF5E5CE6),
+                    size = 62.dp,
+                    glyphSize = 30.dp,
+                    onClick = {
+                        if (dndAccess) {
+                            nm.setInterruptionFilter(
+                                if (dndOn) {
+                                    NotificationManager.INTERRUPTION_FILTER_ALL
+                                } else {
+                                    NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                                }
+                            )
+                            tick++
+                        } else {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RoundToggle(
+                    glyph = CcGlyph.FLASHLIGHT,
+                    glass = glass,
+                    active = torchOn,
+                    activeColor = Color.White,
+                    glyphColor = Color(0xFF1C1C1E),
+                    size = 62.dp,
+                    glyphSize = 30.dp,
+                    onClick = {
+                        val target = !torchOn
+                        if (setTorch(context, target)) torchOn = target
+                    }
+                )
+                RoundToggle(
+                    glyph = CcGlyph.LOCATION,
+                    glass = glass,
+                    active = locationOn,
+                    activeColor = Color(0xFF0A84FF),
+                    size = 62.dp,
+                    glyphSize = 30.dp,
+                    onClick = {
+                        openLocationPanel(context)
+                        tick++
+                    }
+                )
+            }
+        }
     }
 }
 
-/** Big white circle (iOS 26 reference) / classic circle (iOS 18). */
-@Composable
-private fun BigSystemCircle(
-    glyph: CcGlyph,
-    glass: Boolean,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    val bg = when {
-        glass && active -> Color(0xFFFF453A)
-        glass -> Color.White
-        active -> Color(0xFFFF453A)
-        else -> Color(0xFF48484A)
-    }
-    val glyphColor = when {
-        glass && !active -> Color(0xFFFF453A)
-        else -> Color.White
-    }
-    Box(
-        modifier = Modifier
-            .size(64.dp)
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .then(
-                if (glass) {
-                    Modifier.border(
-                        1.dp, Color.White.copy(alpha = 0.4f),
-                        RoundedCornerShape(50)
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        CcGlyphIcon(
-            glyph = glyph,
-            color = glyphColor,
-            modifier = Modifier.size(30.dp)
-        )
-    }
-}
-
-/** Vertical glass/solid capsule slider, filled white from the bottom.
- *  The fill is a bottom-aligned box sized by the capsule's own height
- *  (measured once) so layout stays simple and cheap. */
+/**
+ * Vertical glass slider: clock-glass track, white fill rising from
+ * the bottom with a rounded top, 3D glyph anchored at the foot.
+ * Dragging jumps to the finger (iOS behaviour); the fill springs
+ * when the value changes externally and the capsule pops slightly
+ * while held.
+ */
 @Composable
 private fun CapsuleSlider(
     glass: Boolean,
     glyph: CcGlyph,
     fraction: Float,
-    onDragFraction: (Float) -> Unit,
+    onFractionChange: (Float) -> Unit,
     onTap: () -> Unit
 ) {
-    val shape = RoundedCornerShape(50)
-    val heightDp = 132.dp
-    var capsuleHeightPx by remember { mutableIntStateOf(0) }
+    val shape = RoundedCornerShape(28.dp)
+    val heightDp = 140.dp
+    var dragging by remember { mutableStateOf(false) }
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = if (dragging) {
+            androidx.compose.animation.core.snap()
+        } else {
+            IosMotion.Precise
+        },
+        label = "capsuleFill"
+    )
+    // Detent feel (UI Moments "Detent Dial", MIT): the value
+    // settles into 16 detents with a haptic tick per step, and
+    // the capsule stretches elastically while held.
+    val detentFraction = (kotlin.math.round(fraction * 16f) / 16f)
+        .coerceIn(0f, 1f)
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var lastDetent by remember { mutableStateOf(detentFraction) }
+    LaunchedEffect(detentFraction) {
+        if (dragging && detentFraction != lastDetent) {
+            haptics.performHapticFeedback(
+                androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
+            )
+        }
+        lastDetent = detentFraction
+    }
+    val popScaleX by animateFloatAsState(
+        targetValue = if (dragging) 1.03f else 1f,
+        animationSpec = IosMotion.PressRelease,
+        label = "capsulePopX"
+    )
+    val popScaleY by animateFloatAsState(
+        targetValue = if (dragging) 1.06f else 1f,
+        animationSpec = IosMotion.PressRelease,
+        label = "capsulePopY"
+    )
+    val density = LocalDensity.current
+    val heightPx = with(density) { heightDp.toPx() }
     Box(
         modifier = Modifier
-            .width(64.dp)
+            .width(62.dp)
             .height(heightDp)
-            .clip(shape)
-            .background(
-                if (glass) Color.White.copy(alpha = 0.20f)
-                else Color(0xFF2C2C2E)
-            )
-            .then(
-                if (glass) {
-                    Modifier.border(
-                        1.dp, Color.White.copy(alpha = 0.35f), shape
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .onGloballyPositioned { capsuleHeightPx = it.size.height }
+            .graphicsLayer {
+                scaleX = popScaleX
+                scaleY = popScaleY
+            }
     ) {
-        // Fill from the bottom.
-        val f = fraction.coerceIn(0f, 1f)
-        if (f > 0.001f && capsuleHeightPx > 0) {
+        if (glass) {
+            ClockGlassSurface(
+                shape = shape,
+                modifier = Modifier.matchParentSize(),
+                whiteTint = 0.13f,
+                darkShade = 0.22f,
+                shadowElevation = 10f
+            )
+        } else {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .shadow(6.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(Color(0xFF2C2C2E))
+            )
+        }
+        // White fill from the bottom, rounded top edge.
+        if (animatedFraction > 0.004f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(
-                        with(androidx.compose.ui.platform.LocalDensity.current) {
-                            (capsuleHeightPx * f).toDp()
-                        }
-                    )
-                    .background(Color.White)
+                    .height((heightDp.value * animatedFraction).dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.White.copy(alpha = 0.95f))
             )
         }
         Box(
@@ -796,23 +941,38 @@ private fun CapsuleSlider(
                 .matchParentSize()
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val hPx = size.height.toFloat().coerceAtLeast(1f)
-                            onDragFraction(-dragAmount / hPx)
-                        }
-                    )
+                        onDragStart = { offset ->
+                            dragging = true
+                            onFractionChange(
+                                (1f - offset.y / heightPx).coerceIn(0f, 1f)
+                            )
+                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false }
+                    ) { change, _ ->
+                        change.consume()
+                        onFractionChange(
+                            (1f - change.position.y / heightPx)
+                                .coerceIn(0f, 1f)
+                        )
+                    }
                 }
-                .clickable { onTap() },
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onTap() },
             contentAlignment = Alignment.BottomCenter
         ) {
             CcGlyphIcon(
                 glyph = glyph,
-                color = if (fraction > 0.45f) Color(0xFF0A84FF)
-                else if (glass) Color.White else Color(0xFFFFD60A),
+                color = if (animatedFraction > 0.18f) {
+                    Color(0xFF3A3A3C)
+                } else {
+                    Color.White
+                },
                 modifier = Modifier
-                    .padding(bottom = 12.dp)
-                    .size(24.dp)
+                    .padding(bottom = 13.dp)
+                    .size(25.dp)
             )
         }
     }
@@ -836,9 +996,9 @@ private fun BrightnessCapsule(
         glass = glass,
         glyph = CcGlyph.SUN,
         fraction = if (canWrite) fraction else 0.0f,
-        onDragFraction = { delta ->
+        onFractionChange = { f ->
             if (canWrite) {
-                fraction = (fraction + delta).coerceIn(0.02f, 1f)
+                fraction = f.coerceIn(0.02f, 1f)
                 setSystemBrightness01(context, fraction)
             }
         },
@@ -874,12 +1034,12 @@ private fun VolumeCapsule(glass: Boolean) {
         glass = glass,
         glyph = CcGlyph.SPEAKER,
         fraction = fraction,
-        onDragFraction = { delta ->
-            fraction = (fraction + delta).coerceIn(0f, 1f)
+        onFractionChange = { f ->
+            fraction = f.coerceIn(0f, 1f)
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             am.setStreamVolume(
                 AudioManager.STREAM_MUSIC,
-                (fraction * max).toInt(),
+                (fraction * max).roundToInt(),
                 0
             )
         },
@@ -892,7 +1052,7 @@ private fun VolumeCapsule(glass: Boolean) {
     )
 }
 
-// -------------------------------------------------------------- small grid
+// -------------------------------------------------------------- shortcuts
 
 private data class CcShortcut(
     val glyph: CcGlyph,
@@ -901,117 +1061,100 @@ private data class CcShortcut(
 )
 
 @Composable
-private fun CcSmallGrid(glass: Boolean, onLockNow: () -> Unit) {
+private fun CcShortcutsRow(glass: Boolean, onLockNow: () -> Unit) {
     val context = LocalContext.current
-    val shortcuts = remember {
-        buildCcShortcuts(context)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        shortcuts.chunked(4).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                rowItems.forEach { item ->
-                    SmallCircle(
-                        glyph = item.glyph,
-                        label = item.label,
-                        glass = glass,
-                        onClick = {
-                            context.startActivity(
-                                item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                repeat(4 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
-        // Final row: lock now (our own lock layer, always available).
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            SmallCircle(
-                glyph = CcGlyph.LOCK,
-                label = "Kunci",
-                glass = glass,
-                onClick = onLockNow,
-                modifier = Modifier.weight(1f)
-            )
-            SmallCircle(
-                glyph = CcGlyph.GEAR,
-                label = "Atur",
+    val shortcuts = remember { buildCcShortcuts(context) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        shortcuts.forEach { item ->
+            ShortcutCircle(
+                glyph = item.glyph,
+                label = item.label,
                 glass = glass,
                 onClick = {
                     context.startActivity(
-                        Intent(Settings.ACTION_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                },
-                modifier = Modifier.weight(1f)
+                }
             )
-            Spacer(modifier = Modifier.weight(2f))
         }
+        ShortcutCircle(
+            glyph = CcGlyph.LOCK,
+            label = "قفل",
+            glass = glass,
+            onClick = {
+                // Real lock: power key through the shell bridge
+                // (Device Agent's lock screen takes over). Without
+                // the bridge there is no honest lock from a
+                // launcher, so just close the panel.
+                val outcome = shellToggle("input keyevent 26") { }
+                if (outcome != ToggleOutcome.SHELL) onLockNow()
+            }
+        )
+        ShortcutCircle(
+            glyph = CcGlyph.GEAR,
+            label = "الإعدادات",
+            glass = glass,
+            onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
     }
 }
 
 @Composable
-private fun SmallCircle(
+private fun ShortcutCircle(
     glyph: CcGlyph,
     label: String,
     glass: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.9f)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(54.dp)
+                .graphicsLayer {
+                    scaleX = jellyX
+                    scaleY = jellyY
+                }
+                .shadow(
+                    elevation = 7.dp,
+                    shape = RoundedCornerShape(50),
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.16f),
+                    spotColor = Color.Black.copy(alpha = 0.28f)
+                )
                 .clip(RoundedCornerShape(50))
                 .background(
-                    if (glass) Color.White.copy(alpha = 0.20f)
+                    if (glass) Color.White.copy(alpha = 0.16f)
                     else Color(0xFF2C2C2E)
                 )
-                .then(
-                    if (glass) {
-                        Modifier.border(
-                            1.dp, Color.White.copy(alpha = 0.30f),
-                            RoundedCornerShape(50)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .clickable { onClick() },
+                .clickable(
+                    interactionSource = pressSource,
+                    indication = null
+                ) { onClick() },
             contentAlignment = Alignment.Center
         ) {
-            CcGlyphIcon(
-                glyph = glyph,
-                color = Color.White,
-                modifier = Modifier.size(25.dp)
-            )
+            CcGlyphIcon(glyph = glyph, color = Color.White, modifier = Modifier.size(25.dp))
         }
-        if (!glass) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = label,
-                fontSize = 9.sp,
-                color = Color(0xFFAEAEB2),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            color = Color.White.copy(alpha = 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
-/** Real shortcuts: rows appear only when the target app exists. */
+/** Real shortcuts: entries appear only when the target app exists. */
 private fun buildCcShortcuts(context: Context): List<CcShortcut> {
     val pm = context.packageManager
     fun launchIntentFor(pkg: String?): Intent? {
@@ -1033,14 +1176,14 @@ private fun buildCcShortcuts(context: Context): List<CcShortcut> {
         resolve(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
     }
     launchIntentFor(cameraPkg)?.let {
-        result.add(CcShortcut(CcGlyph.CAMERA, "Kamera", it))
+        result.add(CcShortcut(CcGlyph.CAMERA, "الكاميرا", it))
     }
 
     val calcPkg = resolve(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
     )
     launchIntentFor(calcPkg)?.let {
-        result.add(CcShortcut(CcGlyph.CALCULATOR, "Kalkulator", it))
+        result.add(CcShortcut(CcGlyph.CALCULATOR, "الحاسبة", it))
     }
 
     val clockPkg = resolve(
@@ -1048,7 +1191,7 @@ private fun buildCcShortcuts(context: Context): List<CcShortcut> {
     )
     clockPkg?.let { pkg ->
         launchIntentFor(pkg)?.let {
-            result.add(CcShortcut(CcGlyph.TIMER, "Jam", it))
+            result.add(CcShortcut(CcGlyph.TIMER, "الساعة", it))
         }
     }
 
