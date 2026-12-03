@@ -15,9 +15,9 @@ import java.io.FileOutputStream
 
 /** Shape mask applied to every home/dock/library icon. */
 enum class IconShapeType(val label: String, val cornerPercent: Int) {
-    SQUIRCLE("Squircle (iOS)", 27),
-    ROUNDED("Kotak membulat", 16),
-    CIRCLE("Lingkaran", 50);
+    SQUIRCLE("مربّع آيفون (iOS)", 27),
+    ROUNDED("مربّع مستدير", 16),
+    CIRCLE("دائرة", 50);
 
     fun shape(): RoundedCornerShape = RoundedCornerShape(cornerPercent)
 }
@@ -25,9 +25,9 @@ enum class IconShapeType(val label: String, val cornerPercent: Int) {
 /** Which pack colour variant to draw. SYSTEM follows the Android
  *  dark/light system theme; LIGHT/DARK force the variant manually. */
 enum class ThemeMode(val label: String) {
-    SYSTEM("Ikuti sistem"),
-    LIGHT("Terang (paksa)"),
-    DARK("Gelap (paksa)")
+    SYSTEM("حسب النظام"),
+    LIGHT("فاتح (دائمًا)"),
+    DARK("داكن (دائمًا)")
 }
 
 /** Semantic icon kinds that have a hand-drawn (original artwork) pack
@@ -70,10 +70,10 @@ data class IconConfig(
  *  one user-picked tint over a dark plate. The user picks the tint from
  *  the swatch row in Settings. */
 enum class IconVariant(val label: String) {
-    LIGHT("Terang"),
-    DARK("Gelap"),
-    CLEAR("Clear"),
-    TINTED("Tinted")
+    LIGHT("فاتح"),
+    DARK("داكن"),
+    CLEAR("شفاف"),
+    TINTED("مُلوّن")
 }
 
 /** iOS-style tint swatches for the TINTED variant. */
