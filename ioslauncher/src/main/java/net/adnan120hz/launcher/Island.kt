@@ -18,8 +18,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.draw.blur
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,6 +44,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,6 +85,7 @@ class MusicListenerService : NotificationListenerService() {
             activeNotifications
                 ?.sortedByDescending { it.postTime }
                 ?.forEach { LockNotificationCapture.onPosted(this, it) }
+            IslandState.refreshUnread(this, activeNotifications?.toList().orEmpty())
         } catch (e: Exception) {
             // best-effort initial snapshot
         }
@@ -82,14 +93,39 @@ class MusicListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         LockNotificationCapture.onPosted(this, sbn)
+        IslandState.onPosted(this, sbn, activeNotifications?.toList().orEmpty())
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         LockNotificationCapture.onRemoved(sbn)
+        IslandState.onRemoved(sbn, activeNotifications?.toList().orEmpty())
     }
 }
 
-enum class IslandMode { CLOCK, CHARGING, TIMER, MUSIC }
+/**
+ * Corner-island states (Device Agent redesign): REST is the small
+ * top-left pill (clock + unread-notification slice); NOTIF is the
+ * spring-expanded message island; CHARGING/TIMER/MUSIC are the live
+ * states that keep working inside the expanded island.
+ */
+enum class IslandMode { REST, NOTIF, CHARGING, TIMER, MUSIC }
+
+/** One real notification, shaped for the expanded island. */
+data class IslandNotif(
+    val key: String,
+    val packageName: String,
+    val appLabel: String,
+    val title: String,
+    val text: String,
+    val postedAt: Long,
+    val contentIntent: android.app.PendingIntent?
+)
+
+/** Unread count for one app, for the rest pill's slice. */
+data class IslandUnread(
+    val packageName: String,
+    val count: Int
+)
 
 /** Shared, observable island state (single process, service-owned). */
 object IslandState {
@@ -119,6 +155,120 @@ object IslandState {
         timerEndAt = System.currentTimeMillis() + seconds * 1000L
         timerLeftSec = seconds
     }
+
+    // ---- Corner island: notification slice + expansion ---------------
+    /** Per-app unread counts (newest first), driving the rest pill. */
+    var unreadApps by mutableStateOf<List<IslandUnread>>(emptyList())
+        private set
+
+    /** Most recent expandable notification, if any. */
+    var latestNotif by mutableStateOf<IslandNotif?>(null)
+        private set
+
+    /** The notification currently expanded in the island, if any. */
+    var expandedNotif by mutableStateOf<IslandNotif?>(null)
+        private set
+
+    @Volatile
+    var expandedUntilMs: Long = 0L
+
+    /** Charging expands briefly on plug-in, then settles to the pill. */
+    @Volatile
+    var chargingExpandedUntilMs: Long = 0L
+
+    val unreadTotal: Int get() = unreadApps.sumOf { it.count }
+
+    fun onPosted(
+        context: Context,
+        sbn: StatusBarNotification?,
+        active: List<StatusBarNotification>
+    ) {
+        val n = sbn ?: return
+        refreshUnread(context, active)
+        if (n.packageName == context.packageName) return
+        if (n.isOngoing) return
+        if (n.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) return
+        try {
+            val extras = n.notification.extras
+            val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)
+                ?.toString().orEmpty()
+            val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)
+                ?.toString()
+                ?: extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
+                    ?.toString().orEmpty()
+            if (title.isBlank() && text.isBlank()) return
+            val label = try {
+                context.packageManager.getApplicationLabel(
+                    context.packageManager.getApplicationInfo(n.packageName, 0)
+                ).toString()
+            } catch (e: Exception) {
+                n.packageName
+            }
+            val notif = IslandNotif(
+                key = n.key,
+                packageName = n.packageName,
+                appLabel = label,
+                title = title,
+                text = text,
+                postedAt = n.postTime,
+                contentIntent = n.notification.contentIntent
+            )
+            latestNotif = notif
+            expandedNotif = notif
+            expandedUntilMs = System.currentTimeMillis() + EXPAND_MS
+        } catch (e: Exception) {
+            // Notification shaping is best-effort; the pill stays calm.
+        }
+    }
+
+    fun onRemoved(
+        sbn: StatusBarNotification?,
+        active: List<StatusBarNotification>
+    ) {
+        val key = sbn?.key ?: return
+        if (expandedNotif?.key == key) collapseExpansion()
+        if (latestNotif?.key == key) latestNotif = null
+        refreshUnread(null, active)
+    }
+
+    fun refreshUnread(context: Context?, active: List<StatusBarNotification>) {
+        val own = context?.packageName
+        val counts = LinkedHashMap<String, Int>()
+        val newest = HashMap<String, Long>()
+        for (n in active) {
+            if (n.packageName == own) continue
+            if (n.isOngoing) continue
+            if (n.notification.flags and
+                android.app.Notification.FLAG_GROUP_SUMMARY != 0
+            ) continue
+            val extras = n.notification.extras
+            val hasText = !extras.getCharSequence(
+                android.app.Notification.EXTRA_TITLE
+            ).isNullOrBlank() || !extras.getCharSequence(
+                android.app.Notification.EXTRA_TEXT
+            ).isNullOrBlank()
+            if (!hasText) continue
+            counts[n.packageName] = (counts[n.packageName] ?: 0) + 1
+            newest[n.packageName] = maxOf(newest[n.packageName] ?: 0L, n.postTime)
+        }
+        unreadApps = counts.entries
+            .sortedByDescending { newest[it.key] ?: 0L }
+            .map { IslandUnread(it.key, it.value) }
+    }
+
+    /** Tap on the rest pill: re-expand the latest notification. */
+    fun expandLatest() {
+        val n = latestNotif ?: return
+        expandedNotif = n
+        expandedUntilMs = System.currentTimeMillis() + EXPAND_MS
+    }
+
+    fun collapseExpansion() {
+        expandedUntilMs = 0L
+        expandedNotif = null
+    }
+
+    const val EXPAND_MS = 5000L
 
     // Battery exemption state for the island settings page (0.8.0):
     // whether the system is ignoring battery optimizations for us.
@@ -164,16 +314,31 @@ class IslandService : Service() {
         return START_STICKY
     }
 
+    /** Status bar height in px (the island anchors just below it). */
+    private fun statusBarHeightPx(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else 0
+    }
+
+    /**
+     * Corner-island anchoring: physical top-left (around the
+     * punch-hole camera), 10dp in from the left edge, just below the
+     * status bar. The user offsets shift from that anchor.
+     */
+    private fun anchorParams(params: WindowManager.LayoutParams) {
+        val store = LauncherStore(this)
+        val density = resources.displayMetrics.density
+        params.x = ((10f + store.islandOffsetXDp) * density).toInt()
+        params.y = statusBarHeightPx() + (store.islandOffsetYDp * density).toInt()
+    }
+
     /** Re-apply the user-tuned geometry (0.7.0) to the live window so
      *  Settings sliders move the island while it is on screen. */
     private fun applyGeometry() {
         val view = composeView ?: return
         val wm = windowManager ?: return
         val params = layoutParams ?: return
-        val store = LauncherStore(this)
-        val density = resources.displayMetrics.density
-        params.x = (store.islandOffsetXDp * density).toInt()
-        params.y = (store.islandOffsetYDp * density).toInt()
+        anchorParams(params)
         try {
             wm.updateViewLayout(view, params)
         } catch (e: Exception) {
@@ -199,8 +364,14 @@ class IslandService : Service() {
                     status == BatteryManager.BATTERY_STATUS_FULL
                 val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                 val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                val wasCharging = IslandState.chargingPct >= 0
                 IslandState.chargingPct =
                     if (plugged && level >= 0) level * 100 / scale else -1
+                // Plug-in moment: expand briefly, then settle back.
+                if (plugged && !wasCharging) {
+                    IslandState.chargingExpandedUntilMs =
+                        System.currentTimeMillis() + 6000L
+                }
             }
         }
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -221,12 +392,23 @@ class IslandService : Service() {
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setContent { IslandPill() }
+            setContent {
+                androidx.compose.material3.MaterialTheme(
+                    typography = CairoFont.typography(this@IslandService)
+                ) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalTextStyle provides
+                            androidx.compose.ui.text.TextStyle(
+                                fontFamily = CairoFont.family(this@IslandService)
+                            )
+                    ) {
+                        IslandPill()
+                    }
+                }
+            }
         }
         composeView = view
 
-        val store = LauncherStore(this)
-        val density = resources.displayMetrics.density
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -234,13 +416,18 @@ class IslandService : Service() {
             // The pill accepts taps (music play/pause, open the app);
             // it must NOT steal focus from the app underneath, hence
             // NOT_FOCUSABLE only (0.7.0: no more NOT_TOUCHABLE).
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            // LAYOUT_IN_SCREEN: y is measured from the physical top
+            // edge so the anchor math can place us just under the
+            // status bar on any device.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = (store.islandOffsetXDp * density).toInt()
-            y = (store.islandOffsetYDp * density).toInt()
+            // Physical LEFT (not START): the corner island hugs the
+            // punch-hole side even in RTL locales.
+            gravity = Gravity.TOP or Gravity.LEFT
         }
+        anchorParams(params)
         layoutParams = params
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
@@ -285,8 +472,8 @@ class IslandService : Service() {
         )
         val notification = androidx.core.app.NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Dynamic Island aktif")
-            .setContentText("Pill gaya iOS menampilkan jam, daya, timer & lagu (data nyata).")
+            .setContentTitle("الجزيرة الديناميكية شغالة")
+            .setContentText("بتعرض الساعة والشحن والمؤقّت والأغاني والإشعارات (بيانات حقيقية).")
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .build()
@@ -414,8 +601,12 @@ class IslandService : Service() {
     }
 }
 
-/** The pill itself. Width/height animate with a spring so state changes
- *  feel fluid (iOS-style), never stiff. */
+/** The pill itself (corner island). Rest state: a compact glass
+ *  pill at the top-left with the clock and an unread-notification
+ *  slice. A new notification spring-expands it into the message
+ *  island; music/charging/timer live in the same expanded morph.
+ *  Width, height and corner radius all ride the iOS island spring
+ *  (response 0.38, damping 0.78) and settle to a stop. */
 @Composable
 fun IslandPill() {
     val context = LocalContext.current
@@ -454,22 +645,68 @@ fun IslandPill() {
         ?.getString(MediaMetadata.METADATA_KEY_ARTIST)
     val musicPlaying = controller?.playbackState?.state ==
         android.media.session.PlaybackState.STATE_PLAYING
+    val musicArt = remember(controller?.metadata) {
+        controller?.metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: controller?.metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+    }
 
     val charging = IslandState.chargingPct
-    // Test window (settings "Tampilkan island sekarang"): the pill stays
+    val nowMs = System.currentTimeMillis()
+    // Test window (settings "show island now"): the pill stays
     // visibly pinned while it runs; the state below is still real data.
-    val testActive = IslandState.testUntilMs > System.currentTimeMillis()
+    val testActive = IslandState.testUntilMs > nowMs
+    val expanded = IslandState.expandedNotif
     val mode = when {
+        expanded != null && nowMs < IslandState.expandedUntilMs ->
+            IslandMode.NOTIF
         timerLeft > 0 -> IslandMode.TIMER
         // MUSIC shows ONLY with a real title — no data, no state.
         !musicTitle.isNullOrBlank() -> IslandMode.MUSIC
-        charging >= 0 -> IslandMode.CHARGING
-        testActive -> IslandMode.CLOCK
-        else -> IslandMode.CLOCK
+        charging >= 0 && nowMs < IslandState.chargingExpandedUntilMs ->
+            IslandMode.CHARGING
+        else -> IslandMode.REST
+    }
+
+    // Auto-collapse the expansion when its window ends (tick-driven,
+    // so the morph back to rest starts on time).
+    LaunchedEffect(mode, IslandState.expandedUntilMs) {
+        if (mode == IslandMode.NOTIF) {
+            val wait = IslandState.expandedUntilMs - System.currentTimeMillis()
+            if (wait > 0) delay(wait)
+            IslandState.collapseExpansion()
+        }
     }
 
     val timeText = remember(tick) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+
+    // Unread slice icons (real app icons, cached bitmaps).
+    val unread = IslandState.unreadApps
+    val unreadIcons = remember(unread) {
+        unread.take(3).mapNotNull { u ->
+            val bmp = IconBitmapCache.get(u.packageName) ?: try {
+                context.packageManager
+                    .getApplicationIcon(u.packageName)
+                    .toBitmapSafe(96)
+                    .also { IconBitmapCache.put(u.packageName, it) }
+            } catch (e: Exception) {
+                null
+            }
+            bmp?.let { u.packageName to it }
+        }.toMap()
+    }
+    val notifIcon = remember(expanded?.packageName) {
+        expanded?.let { n ->
+            IconBitmapCache.get(n.packageName) ?: try {
+                context.packageManager
+                    .getApplicationIcon(n.packageName)
+                    .toBitmapSafe(144)
+                    .also { IconBitmapCache.put(n.packageName, it) }
+            } catch (e: Exception) {
+                null
+            }
+        }
     }
 
     IslandPillContent(
@@ -483,32 +720,86 @@ fun IslandPill() {
         musicTitle = musicTitle,
         musicArtist = musicArtist,
         musicPlaying = musicPlaying,
+        musicArt = musicArt,
+        unread = unread,
+        unreadIcons = unreadIcons,
+        notif = if (mode == IslandMode.NOTIF) expanded else null,
+        notifIcon = notifIcon,
+        testActive = testActive,
         onTap = {
-            // Real actions only: music pill toggles play/pause; any
-            // other state opens the launcher itself.
-            if (mode == IslandMode.MUSIC && controller != null) {
-                if (musicPlaying) controller.transportControls.pause()
-                else controller.transportControls.play()
-            } else {
-                try {
-                    context.startActivity(
-                        Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (e: Exception) {
-                    // launcher entry refused; nothing else to do
+            when (mode) {
+                IslandMode.NOTIF -> {
+                    val n = expanded
+                    IslandState.collapseExpansion()
+                    if (n != null) {
+                        val sent = try {
+                            n.contentIntent?.send()
+                            n.contentIntent != null
+                        } catch (e: Exception) {
+                            false
+                        }
+                        if (!sent) {
+                            launchApp(context, n.packageName, null, null)
+                        }
+                    }
                 }
+                IslandMode.REST -> {
+                    if (IslandState.latestNotif != null &&
+                        IslandState.unreadTotal > 0
+                    ) {
+                        IslandState.expandLatest()
+                    } else {
+                        openLauncher(context)
+                    }
+                }
+                IslandMode.MUSIC -> {
+                    if (controller != null) {
+                        if (musicPlaying) controller.transportControls.pause()
+                        else controller.transportControls.play()
+                    } else {
+                        openLauncher(context)
+                    }
+                }
+                else -> openLauncher(context)
             }
-        }
+        },
+        onDismissExpand = { IslandState.collapseExpansion() }
     )
+}
+
+private fun openLauncher(context: Context) {
+    try {
+        context.startActivity(
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Exception) {
+        // launcher entry refused; nothing else to do
+    }
+}
+
+/** "الآن" / "منذ ٣ دقائق" style relative time for the island. */
+internal fun islandRelativeTime(postedAt: Long, nowMs: Long): String {
+    val diffSec = ((nowMs - postedAt) / 1000L).coerceAtLeast(0)
+    return when {
+        diffSec < 60 -> "الآن"
+        diffSec < 120 -> "منذ دقيقة"
+        diffSec < 3600 -> "منذ ${diffSec / 60} دقيقة"
+        diffSec < 7200 -> "منذ ساعة"
+        else -> "منذ ${diffSec / 3600} ساعة"
+    }
 }
 
 /**
  * The pill body, parameterised so the Dynamic Island settings page can
- * preview every state (compact + expanded) with the EXACT renderer the
- * overlay uses. Real overlay data flows in through [IslandPill]; the
- * preview passes its own values, so what the user tunes here is what
- * appears on screen — no mock renderer anywhere.
+ * preview every state with the EXACT renderer the overlay uses. Real
+ * overlay data flows in through [IslandPill]; the preview passes its
+ * own values, so what the user tunes here is what appears on screen.
+ *
+ * Morph: width, height and corner radius spring together on the iOS
+ * island spring; content crossfades with a scale settle. The pill is
+ * anchored top-left by its window, so growth runs rightward and
+ * downward out of the corner, like the approved storyboard.
  */
 @Composable
 fun IslandPillContent(
@@ -522,125 +813,439 @@ fun IslandPillContent(
     musicTitle: String?,
     musicArtist: String?,
     musicPlaying: Boolean,
-    onTap: () -> Unit = {}
+    musicArt: android.graphics.Bitmap? = null,
+    unread: List<IslandUnread> = emptyList(),
+    unreadIcons: Map<String, android.graphics.Bitmap> = emptyMap(),
+    notif: IslandNotif? = null,
+    notifIcon: android.graphics.Bitmap? = null,
+    testActive: Boolean = false,
+    onTap: () -> Unit = {},
+    onDismissExpand: () -> Unit = {}
 ) {
-    val baseWidth = when (mode) {
-        IslandMode.CLOCK -> 118.dp
-        IslandMode.CHARGING -> 176.dp
-        IslandMode.TIMER -> 196.dp
-        IslandMode.MUSIC -> 292.dp
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration
+        .current.screenWidthDp.toFloat()
+    val unreadTotal = unread.sumOf { it.count }
+    val sliceIcons = unread.take(3).size
+    val restWidth = when {
+        unreadTotal > 0 ->
+            104f + 24f + (sliceIcons - 1).coerceAtLeast(0) * 13f +
+                unreadTotal.toString().length * 7f
+        chargingPct >= 0 -> 132f
+        else -> 104f
     }
-    val baseHeight = if (mode == IslandMode.CLOCK) 34.dp else 58.dp
-    val targetWidth = baseWidth * (widthFactor * scale)
-    val targetHeight = baseHeight * scale
-    val springSpec = spring<androidx.compose.ui.unit.Dp>(
-        dampingRatio = Spring.DampingRatioMediumBouncy,
-        stiffness = Spring.StiffnessMediumLow
+    val baseWidth = when (mode) {
+        IslandMode.REST -> restWidth
+        IslandMode.NOTIF -> minOf(308f, screenWidthDp - 20f)
+        IslandMode.CHARGING -> 214f
+        IslandMode.TIMER -> 196f
+        IslandMode.MUSIC -> minOf(300f, screenWidthDp - 20f)
+    }
+    val baseHeight = when (mode) {
+        IslandMode.REST -> 36f
+        IslandMode.NOTIF -> 86f
+        IslandMode.MUSIC -> 66f
+        IslandMode.CHARGING, IslandMode.TIMER -> 52f
+    }
+    val baseRadius = when (mode) {
+        IslandMode.REST -> 18f
+        IslandMode.NOTIF -> 28f
+        else -> 26f
+    }
+    // Measured iPhone island springs: expand soft with a gentle
+    // overshoot (width 0.517/0.824, height 0.497/0.825), shrink
+    // calm (0.479/0.894). Spec follows direction of travel;
+    // Compose carries value + velocity across the switch.
+    val expanding = mode != IslandMode.REST
+    val morphW = if (expanding) {
+        IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.517f, 0.824f)
+    } else {
+        IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.479f, 0.894f)
+    }
+    val morphH = if (expanding) {
+        IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.497f, 0.825f)
+    } else {
+        IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.479f, 0.894f)
+    }
+    val width by animateDpAsState(
+        (baseWidth * widthFactor * scale).dp, morphW, label = "islandWidth"
     )
-    val width by animateDpAsState(targetWidth, springSpec, label = "islandWidth")
-    val height by animateDpAsState(targetHeight, springSpec, label = "islandHeight")
+    val height by animateDpAsState(
+        (baseHeight * scale).dp, morphH, label = "islandHeight"
+    )
+    // Merge-drops morph (UI Moments "Merge Drops", MIT): during
+    // expansion the corner radius springs past its target toward
+    // a full pill (gooey bridge feel), then settles — spring-only
+    // approximation, no shader cost.
+    val radius by animateDpAsState(
+        (baseRadius * scale).dp,
+        if (expanding) {
+            IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.483f, 0.62f)
+        } else {
+            IosMotion.iosSpring<androidx.compose.ui.unit.Dp>(0.479f, 0.894f)
+        },
+        label = "islandRadius"
+    )
+    val stretchY = remember { Animatable(1f) }
+    LaunchedEffect(mode) {
+        if (mode != IslandMode.REST) {
+            stretchY.animateTo(1.05f, IosMotion.iosSpring<Float>(0.16f, 0.9f))
+            stretchY.animateTo(1f, IosMotion.IslandSqueeze)
+        }
+    }
+    // Shrink squeeze: compress to ~0.94 of width on the way down,
+    // then settle (measured 0.46/0.555).
+    val squeeze = remember { Animatable(1f) }
+    var wasExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(mode) {
+        if (mode != IslandMode.REST) {
+            wasExpanded = true
+        } else if (wasExpanded) {
+            wasExpanded = false
+            squeeze.animateTo(0.94f, IosMotion.iosSpring<Float>(0.18f, 0.9f))
+            squeeze.animateTo(1f, IosMotion.IslandSqueeze)
+        }
+    }
 
     val fontK = scale.coerceIn(0.8f, 1.3f)
+    val shape = RoundedCornerShape(radius)
+
+    val (interaction, pressScale) = rememberPressInteraction(0.95f)
+    var dragAccum by remember { mutableStateOf(0f) }
 
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
-            .clip(
-                if (glass) RoundedCornerShape(50)
-                else RoundedCornerShape(34.dp)
+            .graphicsLayer {
+                scaleX = pressScale * squeeze.value
+                scaleY = pressScale * stretchY.value
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            }
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.25f),
+                spotColor = Color.Black.copy(alpha = 0.40f)
             )
+            .clip(shape)
             .then(
                 if (glass) {
+                    // Clock-glass, island flavour: translucent dark
+                    // glass with the clock's top-light gradient and
+                    // sheen. No border, no rim — shadow does the lift.
                     Modifier.background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF0A0A12).copy(alpha = 0.94f),
-                                Color(0xFF000000).copy(alpha = 0.97f)
+                                Color(0xFF1A1D24).copy(alpha = 0.88f),
+                                Color.Black.copy(alpha = 0.93f)
                             )
                         )
-                    ).border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.45f),
-                                Color.White.copy(alpha = 0.05f)
-                            )
-                        ),
-                        RoundedCornerShape(50)
                     )
                 } else {
                     Modifier.background(Color.Black)
                 }
             )
-            .clickable { onTap() }
-            .padding(horizontal = (16 * fontK).dp),
-        contentAlignment = Alignment.Center
+            .clickable(
+                interactionSource = interaction,
+                indication = null
+            ) { onTap() }
+            .pointerInput(mode) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onDragEnd = {
+                        if (dragAccum < -28f) onDismissExpand()
+                        dragAccum = 0f
+                    },
+                    onDragCancel = { dragAccum = 0f }
+                ) { _, dragAmount -> dragAccum += dragAmount }
+            }
     ) {
-        when (mode) {
-            IslandMode.CLOCK -> {
-                Text(
-                    text = timeText,
-                    fontSize = (14 * fontK).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-            }
-            IslandMode.CHARGING -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "↯",
-                        fontSize = (15 * fontK).sp,
-                        color = Color(0xFF30D158)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Mengisi daya · $chargingPct%",
-                        fontSize = (13 * fontK).sp,
-                        color = Color.White
-                    )
-                }
-            }
-            IslandMode.TIMER -> {
-                val mm = timerLeftSec / 60
-                val ss = timerLeftSec % 60
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Timer %d:%02d".format(mm, ss),
-                        fontSize = (13 * fontK).sp,
-                        color = Color.White
-                    )
-                }
-            }
-            IslandMode.MUSIC -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (musicPlaying) "♪" else "‖",
-                        fontSize = (15 * fontK).sp,
-                        color = Color(0xFF30D158)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = musicTitle ?: "",
-                            fontSize = (13 * fontK).sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+        if (glass) {
+            // Clock top-light gradient (white 44->0 over the top half).
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.17f),
+                            0.5f to Color.White.copy(alpha = 0f),
+                            1f to Color(0xFF0A0C10).copy(alpha = 0.11f)
                         )
-                        if (!musicArtist.isNullOrBlank()) {
+                    )
+            )
+            // Sheen.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.02f)
+                            )
+                        )
+                    )
+            )
+        }
+        androidx.compose.animation.AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                // Content blooms in ~80ms after the shape starts
+                // moving (measured iPhone behaviour); the shape
+                // itself never cross-fades.
+                (androidx.compose.animation.fadeIn(IosMotion.IslandAppear) +
+                    androidx.compose.animation.scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = IosMotion.IslandAppear,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    )) togetherWith
+                    (androidx.compose.animation.fadeOut(
+                        androidx.compose.animation.core.tween(110)
+                    ) + androidx.compose.animation.scaleOut(
+                        targetScale = 0.92f,
+                        animationSpec = androidx.compose.animation.core.tween(110),
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    ))
+            },
+            contentAlignment = Alignment.CenterStart,
+            label = "islandContent",
+            modifier = Modifier.matchParentSize()
+        ) { targetMode ->
+            IslandContentEnter(modeKey = targetMode) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = (14 * fontK).dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                when (targetMode) {
+                    IslandMode.REST -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = musicArtist,
-                                fontSize = (11 * fontK).sp,
-                                color = Color.White.copy(alpha = 0.75f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = timeText,
+                                fontSize = (15 * fontK).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            when {
+                                unreadTotal > 0 -> {
+                                    Spacer(modifier = Modifier.width(9.dp))
+                                    // Overlapping unread app icons.
+                                    Box {
+                                        unread.take(3).forEachIndexed { i, u ->
+                                            val bmp = unreadIcons[u.packageName]
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(start = (i * 13).dp)
+                                                    .size((20 * fontK).dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        Color.White.copy(alpha = 0.18f)
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (bmp != null) {
+                                                    androidx.compose.foundation.Image(
+                                                        bitmap = bmp.asImageBitmap(),
+                                                        contentDescription = null,
+                                                        modifier = Modifier.matchParentSize()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = unreadTotal.toString(),
+                                        fontSize = (13 * fontK).sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                                chargingPct >= 0 -> {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    CcGlyphIcon(
+                                        CcGlyph.BATTERY,
+                                        Color(0xFF30D158),
+                                        Modifier.size((20 * fontK).dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "$chargingPct%",
+                                        fontSize = (13 * fontK).sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IslandMode.NOTIF -> {
+                        val n = notif
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size((42 * fontK).dp)
+                                    .clip(RoundedCornerShape((11 * fontK).dp))
+                                    .background(Color.White.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (notifIcon != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = notifIcon.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = n?.appLabel ?: "",
+                                    fontSize = (15 * fontK).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val line = when {
+                                    n == null -> ""
+                                    n.title.isNotBlank() && n.text.isNotBlank() &&
+                                        n.title != n.appLabel ->
+                                        "${n.title}: ${n.text}"
+                                    n.text.isNotBlank() -> n.text
+                                    else -> n.title
+                                }
+                                Text(
+                                    text = line,
+                                    fontSize = (13 * fontK).sp,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = n?.let {
+                                        islandRelativeTime(
+                                            it.postedAt,
+                                            System.currentTimeMillis()
+                                        )
+                                    } ?: "",
+                                    fontSize = (11 * fontK).sp,
+                                    color = Color.White.copy(alpha = 0.60f)
+                                )
+                            }
+                        }
+                    }
+                    IslandMode.CHARGING -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CcGlyphIcon(
+                                CcGlyph.BATTERY,
+                                Color(0xFF30D158),
+                                Modifier.size((26 * fontK).dp)
+                            )
+                            Spacer(modifier = Modifier.width(9.dp))
+                            Text(
+                                text = "جارٍ الشحن · $chargingPct%",
+                                fontSize = (14 * fontK).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    IslandMode.TIMER -> {
+                        val mm = timerLeftSec / 60
+                        val ss = timerLeftSec % 60
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CcGlyphIcon(
+                                CcGlyph.TIMER,
+                                Color(0xFFFF9F0A),
+                                Modifier.size((24 * fontK).dp)
+                            )
+                            Spacer(modifier = Modifier.width(9.dp))
+                            Text(
+                                text = "المؤقّت %d:%02d".format(mm, ss),
+                                fontSize = (14 * fontK).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    IslandMode.MUSIC -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (musicArt != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = musicArt.asImageBitmap(),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size((42 * fontK).dp)
+                                        .clip(RoundedCornerShape((10 * fontK).dp))
+                                )
+                            } else {
+                                CcGlyphIcon(
+                                    CcGlyph.MUSIC_NOTE,
+                                    Color(0xFF30D158),
+                                    Modifier.size((26 * fontK).dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = musicTitle ?: "",
+                                    fontSize = (14 * fontK).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!musicArtist.isNullOrBlank()) {
+                                    Text(
+                                        text = musicArtist,
+                                        fontSize = (12 * fontK).sp,
+                                        color = Color.White.copy(alpha = 0.75f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CcGlyphIcon(
+                                if (musicPlaying) CcGlyph.PAUSE else CcGlyph.PLAY,
+                                Color.White,
+                                Modifier.size((24 * fontK).dp)
                             )
                         }
                     }
                 }
             }
+            }
         }
+    }
+}
+
+/** Island content entrance: waits ~80ms, then blooms from blur +
+ *  0.92 scale on the measured appear spring (0.483/0.62). */
+@Composable
+private fun IslandContentEnter(
+    modeKey: IslandMode,
+    content: @Composable () -> Unit
+) {
+    val progress = remember(modeKey) { Animatable(0f) }
+    LaunchedEffect(modeKey) {
+        delay(80)
+        progress.animateTo(1f, IosMotion.IslandAppear)
+    }
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                alpha = progress.value
+                val s = 0.92f + 0.08f * progress.value
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .blur(((1f - progress.value) * 8f).dp)
+    ) {
+        content()
     }
 }
