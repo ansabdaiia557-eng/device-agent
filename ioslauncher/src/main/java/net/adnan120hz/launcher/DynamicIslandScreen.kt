@@ -20,6 +20,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,22 +97,24 @@ fun DynamicIslandScreen(
     val previewCharging = IslandState.chargingPct
 
     val statusText = when {
-        !unlocked -> "Terkunci — fitur khusus (lihat di bawah)"
-        !islandEnabled -> "Mati (saklar island di halaman ini)"
-        !overlayGranted -> "Izin overlay belum diberikan — island tidak bisa menggambar"
+        !unlocked -> "مقفولة — ميزة خاصة (شوف تحت)"
+        !islandEnabled -> "مقفولة (مفتاح الجزيرة في الصفحة دي)"
+        !overlayGranted -> "إذن الظهور فوق التطبيقات مش متاح — الجزيرة مش هتقدر تترسم"
         serviceRunning && windowAttached ->
-            "Aktif ✓ — pill tampil di atas layar"
+            "شغالة ✓ — الجزيرة ظاهرة فوق الشاشة"
         serviceRunning && lastError == "START_REFUSED" ->
-            "Service jalan tapi jendela ditolak sistem (START_REFUSED) — coba matikan lalu aktifkan lagi"
+            "الخدمة شغالة بس النظام رفض النافذة (START_REFUSED) — جرّب تقفلها وتشغلها تاني"
         serviceRunning ->
-            "Service jalan — jendela belum menempel (tunggu sebentar / tes di bawah)"
+            "الخدمة شغالة — النافذة لسه ما ظهرتش (استنى شوية / جرّب تحت)"
         lastError == "START_REFUSED" ->
-            "Start ditolak sistem (START_REFUSED) — buka halaman ini lalu ketuk \"Tampilkan island sekarang\""
+            "النظام رفض البدء (START_REFUSED) — افتح الصفحة دي ودوس \"اعرض الجزيرة دلوقتي\""
         lastError == "NO_OVERLAY" ->
-            "Izin overlay dicabut — berikan lagi lewat tombol di bawah"
-        else -> "Belum jalan — ketuk \"Tampilkan island sekarang\""
+            "إذن الظهور اتلغى — اديه تاني من الزرار اللي تحت"
+        else -> "لسه مش شغالة — دوس \"اعرض الجزيرة دلوقتي\""
     }
 
+    val pageEnter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { pageEnter.animateTo(1f, IosMotion.Snappy) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -122,18 +126,35 @@ fun DynamicIslandScreen(
         if (glassEnabled) {
             WallpaperBackground(Modifier.fillMaxSize())
             Box(
-                Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.18f))
+                Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.45f))
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0f),
+                                Color.Black.copy(alpha = 0.05f)
+                            )
+                        )
+                    )
             )
         }
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    alpha = pageEnter.value
+                    translationY = (1f - pageEnter.value) * 48f
+                }
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "‹ Kembali",
+                    text = "‹ رجوع",
                     fontSize = 16.sp,
                     color = Color(0xFF007AFF),
                     modifier = Modifier
@@ -143,7 +164,7 @@ fun DynamicIslandScreen(
                 )
                 Spacer(modifier = Modifier.padding(horizontal = 6.dp))
                 Text(
-                    text = "Dynamic Island",
+                    text = "الجزيرة الديناميكية",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black
@@ -152,7 +173,7 @@ fun DynamicIslandScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             SettingsCard(glassEnabled) {
-                SectionTitle("Pratinjau langsung")
+                SectionTitle("معاينة حية")
                 // The exact overlay pill renderer, fed live data. The
                 // strip below previews every state with the same
                 // renderer at the tuned geometry — what you see here is
@@ -165,21 +186,38 @@ fun DynamicIslandScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Semua wujud pill (renderer yang sama persis dengan overlay):",
+                    text = "كل أشكال الجزيرة (نفس الرسم اللي بيظهر على الشاشة بالظبط):",
                     fontSize = 12.sp,
                     color = Color(0xFF6E6E73)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                IslandMode.CLOCK.let {
-                    IslandPillContent(
-                        mode = it, scale = islandScale,
-                        widthFactor = islandWidthFactor, glass = glassStyle,
-                        timeText = nowText, chargingPct = previewCharging,
-                        timerLeftSec = 0,
-                        musicTitle = null, musicArtist = null,
-                        musicPlaying = false
+                IslandPillContent(
+                    mode = IslandMode.REST, scale = islandScale,
+                    widthFactor = islandWidthFactor, glass = glassStyle,
+                    timeText = nowText, chargingPct = previewCharging,
+                    timerLeftSec = 0,
+                    musicTitle = null, musicArtist = null,
+                    musicPlaying = false,
+                    unread = IslandState.unreadApps
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                IslandPillContent(
+                    mode = IslandMode.NOTIF, scale = islandScale,
+                    widthFactor = islandWidthFactor, glass = glassStyle,
+                    timeText = nowText, chargingPct = previewCharging,
+                    timerLeftSec = 0,
+                    musicTitle = null, musicArtist = null,
+                    musicPlaying = false,
+                    notif = IslandNotif(
+                        key = "preview",
+                        packageName = "com.whatsapp",
+                        appLabel = "WhatsApp",
+                        title = "أحمد",
+                        text = "وصلت البيت؟",
+                        postedAt = System.currentTimeMillis(),
+                        contentIntent = null
                     )
-                }
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 IslandPillContent(
                     mode = IslandMode.CHARGING, scale = islandScale,
@@ -201,7 +239,7 @@ fun DynamicIslandScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pratinjau wujud saja — angka charging/timer di strip ini contoh tampilan. Overlay aslinya HANYA memakai data nyata HP kamu.",
+                    text = "دي معاينة للشكل بس — أرقام الشحن والمؤقّت هنا أمثلة للعرض، ورسالة الإشعار مثال. الجزيرة الحقيقية على الشاشة بتستخدم بيانات موبايلك الحقيقية بس.",
                     fontSize = 11.sp,
                     color = Color(0xFF6E6E73)
                 )
@@ -210,13 +248,13 @@ fun DynamicIslandScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             SettingsCard(glassEnabled) {
-                SectionTitle("Status")
+                SectionTitle("الحالة")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Island aktif",
+                        text = "الجزيرة شغالة",
                         fontSize = 15.sp,
                         color = Color.Black,
                         modifier = Modifier.weight(1f)
@@ -228,34 +266,34 @@ fun DynamicIslandScreen(
                     )
                 }
                 Text(
-                    text = "Status: $statusText",
+                    text = "الحالة: $statusText",
                     fontSize = 14.sp,
                     color = Color.Black
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 StatusRow(
-                    label = "Izin tampil di atas aplikasi lain (overlay)",
+                    label = "إذن الظهور فوق التطبيقات",
                     ok = overlayGranted,
-                    okText = "sudah diberikan",
-                    badText = "belum diberikan"
+                    okText = "متاح",
+                    badText = "مش متاح"
                 )
                 StatusRow(
-                    label = "Pengecualian baterai (anti dimatikan sistem)",
+                    label = "استثناء البطارية (ضد إيقاف النظام)",
                     ok = batteryIgnored,
-                    okText = "sudah dikecualikan",
-                    badText = "belum — island bisa dimatikan HP saat hemat daya"
+                    okText = "مستثناة",
+                    badText = "لسه — الموبايل ممكن يقفل الجزيرة وقت توفير الطاقة"
                 )
                 StatusRow(
-                    label = "Akses notifikasi (buat state musik)",
+                    label = "الوصول للإشعارات (لبيانات الإشعارات والموسيقى)",
                     ok = notifListenerGranted,
-                    okText = "sudah diberikan",
-                    badText = "belum — state musik tidak ditampilkan (bukan bug)"
+                    okText = "متاح",
+                    badText = "مش متاح — بيانات الإشعارات والموسيقى مش هتظهر"
                 )
 
                 if (!unlocked) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "🔒 Terkunci — fitur khusus Dynamic Island iOS 26 UI.",
+                        text = "🔒 مقفولة — ميزة خاصة للجزيرة الديناميكية iOS 26.",
                         fontSize = 15.sp,
                         color = Color.Black
                     )
@@ -266,14 +304,14 @@ fun DynamicIslandScreen(
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }) {
-                        Text("Buka TikTok & Follow")
+                        Text("افتح تيك توك وتابع")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { onUnlock() }) {
-                        Text("Saya sudah follow — buka fitur")
+                        Text("تابعت خلاص — افتح الميزة")
                     }
                     Text(
-                        text = "Follow tidak bisa diverifikasi otomatis; ini konfirmasi mandiri (sistem kepercayaan), sama seperti onboarding.",
+                        text = "المتابعة مش بتتأكد تلقائيًا؛ دي تأكيد منك بنفسك (نظام ثقة)، زي شاشة الترحيب.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -301,8 +339,8 @@ fun DynamicIslandScreen(
                             }
                         ) {
                             Text(
-                                if (countdown > 0) "Island tampil… ${countdown}s"
-                                else "Tampilkan island sekarang"
+                                if (countdown > 0) "الجزيرة ظاهرة… ${countdown}ث"
+                                else "اعرض الجزيرة دلوقتي"
                             )
                         }
                     }
@@ -322,14 +360,14 @@ fun DynamicIslandScreen(
                             if (ok) countdown = 12
                             tick++
                         }) {
-                            Text("Tes timer 1 menit")
+                            Text("جرّب مؤقّت دقيقة")
                         }
                         Spacer(modifier = Modifier.padding(horizontal = 6.dp))
                         OutlinedButton(onClick = {
                             IslandService.stop(context)
                             tick++
                         }) {
-                            Text("Matikan island")
+                            Text("اقفل الجزيرة")
                         }
                     }
                     if (!overlayGranted) {
@@ -342,7 +380,7 @@ fun DynamicIslandScreen(
                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         }) {
-                            Text("Izinkan overlay")
+                            Text("اسمح بالظهور فوق التطبيقات")
                         }
                     }
                     if (!batteryIgnored) {
@@ -367,17 +405,17 @@ fun DynamicIslandScreen(
                             }
                             tick++
                         }) {
-                            Text("Kecualikan dari optimasi baterai")
+                            Text("استثناء من توفير البطارية")
                         }
                         Text(
-                            text = "Jujur saja: tanpa pengecualian ini, sebagian HP (terutama yang agresif hemat daya) bisa mematikan island setelah beberapa menit. Dengan pengecualian, island jalan sebagai foreground service dan jauh lebih awet — tetap tidak ada jaminan 100% di semua merk.",
+                            text = "بصراحة: من غير الاستثناء ده، بعض الموبايلات (خصوصًا اللي بتوفر طاقة بعنف) ممكن تقفل الجزيرة بعد كام دقيقة. بالاستثناء، الجزيرة بتشتغل كخدمة أمامية وبتعيش أطول بكتير — بس مفيش ضمان 100% على كل الماركات.",
                             fontSize = 12.sp,
                             color = Color(0xFF6E6E73)
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { tick++ }) {
-                        Text("Segarkan status")
+                        Text("تحديث الحالة")
                     }
                 }
             }
@@ -385,9 +423,9 @@ fun DynamicIslandScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             SettingsCard(glassEnabled) {
-                SectionTitle("Atur Dynamic Island (berlaku langsung)")
+                SectionTitle("ضبط الجزيرة الديناميكية (بيتطبق فورًا)")
                 SliderRow(
-                    label = "Ukuran island",
+                    label = "حجم الجزيرة",
                     valueText = "${(islandScale * 100).toInt()}%",
                     value = islandScale,
                     valueRange = 0.8f..1.3f,
@@ -400,7 +438,7 @@ fun DynamicIslandScreen(
                     }
                 )
                 SliderRow(
-                    label = "Lebar island",
+                    label = "عرض الجزيرة",
                     valueText = "${(islandWidthFactor * 100).toInt()}%",
                     value = islandWidthFactor,
                     valueRange = 0.7f..1.6f,
@@ -413,7 +451,7 @@ fun DynamicIslandScreen(
                     }
                 )
                 SliderRow(
-                    label = "Geser kiri–kanan",
+                    label = "إزاحة يمين–شمال",
                     valueText = "${islandOffsetXDp.toInt()}dp",
                     value = islandOffsetXDp,
                     valueRange = -140f..140f,
@@ -426,7 +464,7 @@ fun DynamicIslandScreen(
                     }
                 )
                 SliderRow(
-                    label = "Geser atas–bawah",
+                    label = "إزاحة فوق–تحت",
                     valueText = "${islandOffsetYDp.toInt()}dp",
                     value = islandOffsetYDp,
                     valueRange = 0f..96f,
@@ -439,11 +477,11 @@ fun DynamicIslandScreen(
                     }
                 )
                 OutlinedButton(onClick = { onResetIslandGeometry() }) {
-                    Text("Reset posisi island (tengah-atas ala iOS)")
+                    Text("رجوع الجزيرة لمكانها (الشمال فوق)")
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Gaya island mengikuti aturan global: gaya iOS 26 terpilih + Liquid Glass menyala = island kaca; selain itu island solid ala iOS 18. Island menampilkan DATA NYATA saja: jam, charging + persen baterai asli, timer berjalan, dan lagu yang diputar (judul + artis + play/pause — ketuk pill-nya).",
+                    text = "الجزيرة قاعدة في الركن الشمال فوق جنب الكاميرا، تحت شريط الحالة. في الراحة بتعرض الساعة وعدد الإشعارات غير المقروءة، ولما توصل رسالة بتكبر وتعرضها وبعدين ترجع. شكلها بيتبع الشكل العام: iOS 26 مع الزجاج السائل = جزيرة زجاجية، وغير كده صلبة بأسلوب iOS 18. وبتعرض بيانات حقيقية بس: الساعة، الإشعارات، الشحن ونسبة البطارية، المؤقّت، والأغنية اللي شغالة (دوس عليها للتشغيل/الإيقاف).",
                     fontSize = 12.sp,
                     color = Color(0xFF6E6E73)
                 )
