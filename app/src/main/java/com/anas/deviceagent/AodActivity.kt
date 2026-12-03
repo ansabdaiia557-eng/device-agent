@@ -20,10 +20,12 @@ import android.os.Looper
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan
@@ -41,12 +43,26 @@ object AodPrefs {
     fun on(c: Context) = p(c).getBoolean("aod_on", true)
     fun pocket(c: Context) = p(c).getBoolean("aod_pocket", true)
     fun pulse(c: Context) = p(c).getBoolean("aod_pulse", true)
+    /** Manual mode: the screen stays black and still until a clean tap shows the
+     *  Always-On content; messages never light it. Default on. */
+    fun manual(c: Context) = p(c).getBoolean("aod_manual", true)
     fun inSchedule(c: Context): Boolean {
         val start = p(c).getInt("aod_start", 7)
         val endRaw = p(c).getInt("aod_end", 0)
         val end = if (endRaw == 0) 24 else endRaw
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return if (start < end) h >= start && h < end else h >= start || h < end
+    }
+    /** Milliseconds until the schedule window ends (schedule is hour-granular). */
+    fun msUntilScheduleEnd(c: Context): Long {
+        val endRaw = p(c).getInt("aod_end", 0)
+        val end = if (endRaw == 0) 24 else endRaw
+        val now = Calendar.getInstance()
+        val endCal = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, end % 24); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        if (endCal.timeInMillis <= now.timeInMillis) endCal.add(Calendar.DAY_OF_YEAR, 1)
+        return endCal.timeInMillis - now.timeInMillis
     }
 }
 
@@ -56,41 +72,71 @@ object AodState {
     @Volatile var cycleActive = false   // inside a screen-off cycle where AOD may show
     @Volatile var userOff = false       // user pressed power while AOD was showing
     @Volatile var pocketNear = false
+    @Volatile var waiting = false       // manual mode: black-waiting screen is up (content hidden)
 
     fun canShow(c: Context): Boolean =
         LockSetup.enabled(c) && AodPrefs.on(c) && AodPrefs.inSchedule(c) && !userOff &&
             !(AodPrefs.pocket(c) && pocketNear)
 
+    /** Manual mode has no userOff state: black-waiting is the off state. */
+    fun canShowManual(c: Context): Boolean =
+        LockSetup.enabled(c) && AodPrefs.on(c) && AodPrefs.inSchedule(c) &&
+            !(AodPrefs.pocket(c) && pocketNear)
+
     private val launchTimes = ArrayList<Long>()
     @Volatile private var lastPulseKey: String? = null
     @Volatile private var lastPulseAt = 0L
+    @Volatile private var lastWaitingKey: String? = null
+    @Volatile private var lastWaitingPostAt = 0L
 
-    fun launch(c: Context, pulse: Boolean) {
+    fun launch(c: Context, pulse: Boolean, waiting: Boolean = false) {
         // Safety breaker only: at most 8 launches per minute (a launch happens only
         // while the Always-On screen is not already showing, so this never blocks
         // a real new message in practice).
         val now = System.currentTimeMillis()
         launchTimes.removeAll { now - it > 60_000 }
-        if (launchTimes.size >= 8) { userOff = true; active = false; return }
+        if (launchTimes.size >= 8) { userOff = true; active = false; this.waiting = false; return }
         launchTimes.add(now)
         try {
             active = true
+            this.waiting = waiting
             c.startActivity(
                 Intent(c, AodActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                     .putExtra("pulse", pulse)
+                    .putExtra("waiting", waiting)
             )
-        } catch (e: Throwable) { active = false }
+        } catch (e: Throwable) { active = false; this.waiting = false }
     }
 
     fun finishIfShowing() { try { AodActivity.inst?.finish() } catch (e: Throwable) {} }
 
     /** Called by the notification listener when a notification is removed/read. */
-    fun onChanged() { if (showing) AodActivity.inst?.pulseFromService() }
+    fun onChanged() { if (showing && !waiting) AodActivity.inst?.pulseFromService() }
+
+    /** True (once) if a genuinely new message arrived during black-waiting in the
+     *  last 10 seconds, so revealing the content can run the runner for it. */
+    fun recentWaitingPost(): Boolean {
+        val recent = lastWaitingPostAt > 0 && System.currentTimeMillis() - lastWaitingPostAt <= 10_000
+        lastWaitingPostAt = 0L
+        return recent
+    }
 
     /** Called by the notification listener for every posted notification. */
     fun onPosted(c: Context, pkg: String, isMedia: Boolean, key: String) {
         if (pkg == c.packageName || isMedia) return
+        if (AodPrefs.manual(c)) {
+            // Manual mode: a message never lights the screen. While the content is
+            // showing it pulses as before; during black-waiting it is only noted,
+            // so a tap a moment later can still run the runner for it.
+            if (showing && !waiting) { AodActivity.inst?.pulseFromService(); return }
+            if (waiting) {
+                val now = System.currentTimeMillis()
+                if (key == lastWaitingKey && now - lastWaitingPostAt < 60_000) return
+                lastWaitingKey = key; lastWaitingPostAt = now
+            }
+            return
+        }
         if (showing) { AodActivity.inst?.pulseFromService(); return }
         // Every new message makes the Always-On screen appear the moment it arrives,
         // even if the user had pressed power to turn it off. The same notification
@@ -174,46 +220,72 @@ class AodActivity : Activity() {
     private lateinit var view: AodView
     private val h = Handler(Looper.getMainLooper())
     private var downX = 0f; private var downY = 0f; private var downT = 0L
+    private var manual = false
+    private var revealedAt = 0L
+    private var ignoreGesture = false
+    private var maxDisp = 0f
     private val offRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { if (i?.action == Intent.ACTION_SCREEN_OFF) finish() }
+    }
+    /** Manual mode only: one timer that ends the cycle when the schedule window
+     *  closes, so outside the schedule the screen sleeps for real. */
+    private val scheduleEnd = Runnable {
+        if (manual && !AodPrefs.inSchedule(this)) {
+            AodState.active = false; AodState.waiting = false; AodState.cycleActive = false
+            finish()
+        }
     }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         inst = this
+        manual = AodPrefs.manual(this)
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         window.addFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
-        window.attributes = window.attributes.also { it.screenBrightness = 0.02f }
+        val waiting = intent?.getBooleanExtra("waiting", false) == true
+        window.attributes = window.attributes.also { it.screenBrightness = if (waiting) 0f else 0.02f }
         window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         view = AodView(this)
+        view.waiting = waiting
         setContentView(view)
         immersive()
         try { registerReceiver(offRx, IntentFilter(Intent.ACTION_SCREEN_OFF)) } catch (e: Throwable) {}
-        if (intent?.getBooleanExtra("pulse", false) == true) h.postDelayed({ view.pulse() }, 250)
+        if (manual) h.postDelayed(scheduleEnd, AodPrefs.msUntilScheduleEnd(this) + 1000)
+        if (!waiting && intent?.getBooleanExtra("pulse", false) == true) h.postDelayed({ view.pulse() }, 250)
     }
 
     override fun onNewIntent(i: Intent?) {
         super.onNewIntent(i); setIntent(i)
-        if (i?.getBooleanExtra("pulse", false) == true) view.pulse()
+        if (i?.getBooleanExtra("waiting", false) == true) {
+            // Relaunched into black-waiting (power pressed on the content).
+            view.enterWaiting()
+            revealedAt = 0L
+            h.removeCallbacks(dimBack)
+            window.attributes = window.attributes.also { it.screenBrightness = 0f }
+        } else if (i?.getBooleanExtra("pulse", false) == true) view.pulse()
     }
 
     override fun onResume() { super.onResume(); AodState.showing = true; view.start() }
     override fun onPause() {
         AodState.showing = false; view.stop()
-        // If the display is going off while the Always-On screen owns it, the user pressed
-        // power (or the system turned it off): end the cycle so it cannot relaunch itself.
-        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isInteractive) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false }
+        if (!manual) {
+            // If the display is going off while the Always-On screen owns it, the user pressed
+            // power (or the system turned it off): end the cycle so it cannot relaunch itself.
+            // In manual mode LockService's SCREEN_OFF handler owns these transitions instead.
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isInteractive) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false }
+        }
         super.onPause()
     }
     override fun onDestroy() {
         if (inst === this) inst = null
         AodState.showing = false
+        h.removeCallbacks(scheduleEnd)
         try { unregisterReceiver(offRx) } catch (e: Throwable) {}
         super.onDestroy()
     }
@@ -235,9 +307,19 @@ class AodActivity : Activity() {
     /** On a new message the screen brightens for a few seconds so the runner and
      *  icons are easy to see, then settles back to the dim Always-On level. */
     fun boostBrightness() {
+        if (view.waiting) return   // black-waiting must never light up
         h.removeCallbacks(dimBack)
         window.attributes = window.attributes.also { it.screenBrightness = 0.35f }
         h.postDelayed(dimBack, 6000)
+    }
+
+    /** Manual mode: a clean tap on the black screen shows the Always-On content. */
+    private fun reveal() {
+        view.reveal()
+        AodState.waiting = false
+        revealedAt = System.currentTimeMillis()
+        window.attributes = window.attributes.also { it.screenBrightness = 0.02f }
+        if (AodState.recentWaitingPost()) view.pulse()
     }
 
     private fun immersive() {
@@ -249,13 +331,39 @@ class AodActivity : Activity() {
     @Deprecated("no back") override fun onBackPressed() {}
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; downT = System.currentTimeMillis() }
-            MotionEvent.ACTION_UP -> {
-                val dx = e.x - downX; val dy = e.y - downY
-                if (System.currentTimeMillis() - downT < 400 && dx * dx + dy * dy < 120f * 120f) wakeToLock()
-                else if (dy < -140f) wakeToLock()
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; downT = System.currentTimeMillis(); maxDisp = 0f
+                // Chain guard: a touch that starts within 400ms of the content
+                // appearing can never carry through to the lock screen.
+                ignoreGesture = !view.waiting && revealedAt > 0 && downT < revealedAt + 400
             }
+            MotionEvent.ACTION_POINTER_DOWN -> ignoreGesture = true   // multi-touch never counts
+            MotionEvent.ACTION_MOVE -> {
+                val d = hypot(e.x - downX, e.y - downY)
+                if (d > maxDisp) maxDisp = d
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!ignoreGesture) {
+                    val dx = e.x - downX; val dy = e.y - downY
+                    val dur = System.currentTimeMillis() - downT
+                    val disp = maxOf(maxDisp, hypot(dx, dy))
+                    if (manual) {
+                        // Only a clean short tap counts: single pointer, <=250ms,
+                        // minimal movement. Brushes, swipes and long presses on the
+                        // black screen are ignored, so an accidental touch cannot
+                        // open the phone or its notifications.
+                        val cleanTap = dur <= 250 && disp <= slop * 2f
+                        if (view.waiting) { if (cleanTap) reveal() }
+                        else if (cleanTap || dy < -140f) wakeToLock()
+                    } else {
+                        if (dur < 400 && dx * dx + dy * dy < 120f * 120f) wakeToLock()
+                        else if (dy < -140f) wakeToLock()
+                    }
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> ignoreGesture = true
         }
         return true
     }
@@ -268,6 +376,9 @@ class AodActivity : Activity() {
 }
 
 class AodView(ctx: Context) : View(ctx) {
+    /** Manual mode black-waiting: draw pure black only — no tickers, no receivers,
+     *  no animation — until a clean tap reveals the content. */
+    var waiting = false
     private val h = Handler(Looper.getMainLooper())
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -316,8 +427,27 @@ class AodView(ctx: Context) : View(ctx) {
 
     fun start() {
         running = true
+        if (!waiting) startContent()
+    }
+    private fun startContent() {
         try { context.registerReceiver(battRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (e: Throwable) {}
         h.removeCallbacks(tick); h.post(tick)
+    }
+    /** Leave black-waiting: start the clock ticker and battery updates. */
+    fun reveal() {
+        if (!waiting) return
+        waiting = false
+        if (running) startContent()
+        invalidate()
+    }
+    /** Back to black-waiting: stop every timer and receiver so the black frame
+     *  costs nothing beyond the panel staying on for touch. */
+    fun enterWaiting() {
+        waiting = true
+        runT = -1f
+        h.removeCallbacks(tick); h.removeCallbacks(anim)
+        try { context.unregisterReceiver(battRx) } catch (e: Throwable) {}
+        invalidate()
     }
     fun stop() {
         running = false
@@ -329,6 +459,7 @@ class AodView(ctx: Context) : View(ctx) {
      *  running) and ask the activity to brighten the screen for a few seconds.
      *  The message itself never shows on the Always-On screen. */
     fun pulse() {
+        if (waiting) return   // black-waiting never lights up for a message
         if (NotifState.items.isNotEmpty()) runT = 0f
         AodActivity.inst?.boostBrightness()
         h.removeCallbacks(anim); h.post(anim)
@@ -345,6 +476,7 @@ class AodView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Color.BLACK)
+        if (waiting) return   // static black frame: nothing else is drawn or scheduled
         c.save(); LockDesign.apply(c, width, height)
         val cal = Calendar.getInstance()
         val sh = shifts[cal.get(Calendar.MINUTE) % shifts.size]
