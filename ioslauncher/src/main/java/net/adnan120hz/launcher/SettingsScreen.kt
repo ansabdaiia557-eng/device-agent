@@ -26,6 +26,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,18 +116,40 @@ fun SettingsScreen(
 
     // 0.7.0 app-UI surface rule: Liquid Glass ON -> frosted glass plates
     // over the wallpaper gradient; OFF -> flat solid iOS 18 settings.
+    // Page entrance: content rises and fades in on a spring.
+    val pageEnter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { pageEnter.animateTo(1f, IosMotion.Snappy) }
     Box(modifier = Modifier.fillMaxSize()) {
         if (glassEnabled) {
             WallpaperBackground(Modifier.fillMaxSize())
+            // Light clock-glass wash: enough white for dark text to
+            // read, with the clock's top-light sheen.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.White.copy(alpha = 0.18f))
+                    .background(Color.White.copy(alpha = 0.45f))
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0f),
+                                Color.Black.copy(alpha = 0.05f)
+                            )
+                        )
+                    )
             )
         }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                alpha = pageEnter.value
+                translationY = (1f - pageEnter.value) * 48f
+            }
             .then(
                 if (glassEnabled) Modifier
                 else Modifier.background(Color(0xFFF2F2F7))
@@ -131,7 +158,7 @@ fun SettingsScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "‹ Kembali",
+                text = "‹ رجوع",
                 fontSize = 16.sp,
                 color = Color(0xFF007AFF),
                 modifier = Modifier
@@ -143,8 +170,8 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.padding(horizontal = 6.dp))
             Text(
-                text = if (pickerSlot != null) "Pilih Aplikasi Dock"
-                else "Pengaturan Launcher",
+                text = if (pickerSlot != null) "اختر تطبيق الدوك"
+                else "إعدادات اللانشر",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.Black
@@ -194,7 +221,7 @@ fun SettingsScreen(
             )
         } else if (slot != null) {
             Text(
-                text = "Ketuk aplikasi buat mengisi Slot ${slot + 1}:",
+                text = "دوس على تطبيق عشان تملأ الخانة ${slot + 1}:",
                 fontSize = 13.sp,
                 color = Color(0xFF6E6E73)
             )
@@ -253,8 +280,8 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.size(10.dp))
                             Text(
-                                text = "Versi $updateVersion tersedia — " +
-                                    "ketuk untuk memperbarui",
+                                text = "الإصدار $updateVersion متاح — " +
+                                    "دوس للتحديث",
                                 fontSize = 14.sp,
                                 color = Color.White,
                                 modifier = Modifier.weight(1f)
@@ -266,7 +293,7 @@ fun SettingsScreen(
                 }
                 item {
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Gaya Ikon")
+                    SectionTitle("شكل الأيقونات")
                     IconStyle.entries.forEach { style ->
                         RadioRow(
                             label = style.label,
@@ -275,14 +302,14 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Pack ikon gambar ulang buatan sendiri bergaya iOS 18 / iOS 26 buat aplikasi umum (Telepon, Kamera, Galeri, dll). Aplikasi lain tetap pakai ikon aslinya, dibingkai masker gaya iOS biar seragam.",
+                        text = "أيقونات مرسومة يدويًا بأسلوب iOS 18 / iOS 26 للتطبيقات المعروفة (الهاتف، الكاميرا، المعرض...). باقي التطبيقات بتفضل بأيقونتها الأصلية محطوطة في إطار iOS عشان الشكل يبقى موحّد.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
                     if (!glassEnabled) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Catatan aturan gaya: Liquid Glass sedang MATI, jadi pack yang tampil adalah iOS 18 solid (kaca tidak pernah muncul di mode iOS 18, dan iOS 26 selalu dengan kaca menyala). Nyalakan Liquid Glass di bawah buat mengaktifkan tampilan iOS 26.",
+                            text = "ملاحظة: الزجاج السائل مقفول دلوقتي، فالأيقونات الظاهرة هي iOS 18 الصلبة (الزجاج ما بيظهرش في وضع iOS 18، ووضع iOS 26 دايمًا بالزجاج). شغّل الزجاج السائل من تحت عشان تفعّل شكل iOS 26.",
                             fontSize = 12.sp,
                             color = Color(0xFF6E6E73)
                         )
@@ -291,7 +318,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Bentuk Ikon")
+                    SectionTitle("شكل الأيقونة")
                     IconShapeType.entries.forEach { shapeType ->
                         RadioRow(
                             label = shapeType.label,
@@ -300,7 +327,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Berlaku ke semua ikon: pack gambar ulang, ikon asli berbingkai, dan ikon custom dari gambar kamu.",
+                        text = "بيتطبق على كل الأيقونات: المرسومة، والأصلية المؤطرة، والمخصصة من صورك.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -308,7 +335,7 @@ fun SettingsScreen(
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Penampilan Ikon (iOS 26)")
+                    SectionTitle("مظهر الأيقونات (iOS 26)")
                     IconVariant.entries.forEach { variant ->
                         RadioRow(
                             label = variant.label,
@@ -319,27 +346,33 @@ fun SettingsScreen(
                     if (iconVariant == IconVariant.TINTED) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Warna tint:",
+                            text = "لون التلوين:",
                             fontSize = 13.sp,
                             color = Color.Black
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row {
                             ICON_TINT_SWATCHES.forEach { argb ->
+                                val swatchScale by animateFloatAsState(
+                                    targetValue = if (iconTintArgb == argb) 1.18f else 1f,
+                                    animationSpec = IosMotion.Snappy,
+                                    label = "tintSwatch"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .padding(end = 8.dp)
                                         .size(30.dp)
+                                        .graphicsLayer {
+                                            scaleX = swatchScale
+                                            scaleY = swatchScale
+                                        }
+                                        .shadow(
+                                            if (iconTintArgb == argb) 7.dp else 2.dp,
+                                            RoundedCornerShape(50),
+                                            clip = false
+                                        )
                                         .clip(RoundedCornerShape(50))
                                         .background(Color(argb))
-                                        .border(
-                                            if (iconTintArgb == argb) 2.5.dp
-                                            else 1.dp,
-                                            if (iconTintArgb == argb)
-                                                Color(0xFF0A84FF)
-                                            else Color.White.copy(alpha = 0.5f),
-                                            RoundedCornerShape(50)
-                                        )
                                         .clickable { onIconTintChange(argb) }
                                 )
                             }
@@ -347,7 +380,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                     Text(
-                        text = "Empat penampilan ikon iOS 26 persis seperti iPhone: Terang (warna penuh), Gelap (pack gelap), Clear (kaca bening mono), Tinted (satu warna tint pilihanmu). Berlaku untuk ikon pack gambar ulang DAN ikon aplikasi asli; ikon custom dari gambarmu tetap berwarna penuh. \"Ikuti sistem\" di bawah tetap mengatur varian gelap otomatis untuk mode Terang.",
+                        text = "أربع مظاهر لأيقونات iOS 26 زي الآيفون بالظبط: فاتح (ألوان كاملة)، داكن (أيقونات غامقة)، شفاف (زجاج صافي بلون واحد)، مُلوّن (لون واحد من اختيارك). بيتطبق على الأيقونات المرسومة والأصلية؛ الأيقونات المخصصة من صورك بتفضل بألوانها الكاملة. و\"حسب النظام\" تحت بيتحكم في الوضع الداكن التلقائي لمظهر الفاتح.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -360,7 +393,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "\"Ikuti sistem\" mengikuti tema gelap/terang Android kamu. Varian gelap memakai palet ikon gelap ala iOS 26.",
+                        text = "\"حسب النظام\" بيتبع وضع الأندرويد الفاتح/الداكن. الوضع الداكن بيستخدم أيقونات iOS 26 الغامقة.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -368,13 +401,13 @@ fun SettingsScreen(
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Liquid Glass")
+                    SectionTitle("الزجاج السائل")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Efek kaca di dock & elemen glass",
+                            text = "تأثير الزجاج في الدوك والعناصر الزجاجية",
                             fontSize = 15.sp,
                             color = Color.Black,
                             modifier = Modifier.weight(1f)
@@ -385,7 +418,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Mati = gaya solid ala iOS 18, lebih hemat baterai.",
+                        text = "المقفول = شكل iOS 18 الصلب، أوفر للبطارية.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -393,7 +426,7 @@ fun SettingsScreen(
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Gaya Animasi Aplikasi")
+                    SectionTitle("حركة فتح التطبيقات")
                     AnimStyle.entries.forEach { style ->
                         RadioRow(
                             label = style.label,
@@ -402,7 +435,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "iOS 18 = zoom klasik ikon jadi jendela. iOS 26 (fluid) = zoom yang sama tapi digerakkan fisika pegas, ikon yang ditekan memantul halus, dan home screen nge-blur progresif di belakang aplikasi yang membuka (blur GPU asli di Android 12+; Android 10–11 cukup fade halus). Radius blur ngikutin tier Performa biar frame tetap mulus — kelancaran selalu didahulukan daripada efek.",
+                        text = "iOS 18 = تكبير كلاسيكي من الأيقونة للنافذة. iOS 26 (انسيابي) = نفس التكبير بس بحركة نوابض فيزيائية، والأيقونة المضغوطة بترتد بنعومة، والشاشة الرئيسية بتتضبب تدريجيًا ورا التطبيق اللي بيفتح (ضبابية حقيقية على أندرويد 12+). قوة الضبابية بتتبع مستوى الأداء عشان الحركة تفضل ناعمة — السلاسة دايمًا قبل التأثيرات.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -410,9 +443,9 @@ fun SettingsScreen(
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Kaca Dock")
+                    SectionTitle("زجاج الدوك")
                     Text(
-                        text = "Pratinjau langsung — geser slider dan lihat dock berubah saat itu juga:",
+                        text = "معاينة حية — حرّك المؤشرات وشوف الدوك بيتغير في نفس اللحظة:",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -431,15 +464,15 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     SliderRow(
-                        label = "Blur kaca dock",
-                        valueText = "${dockBlurDp.toInt()}dp (maks tier ini ${dockBlurMax.toInt()}dp)",
+                        label = "ضبابية زجاج الدوك",
+                        valueText = "${dockBlurDp.toInt()}dp (حد المستوى ده ${dockBlurMax.toInt()}dp)",
                         value = dockBlurDp,
                         valueRange = 0f..dockBlurMax,
                         enabled = glassEnabled,
                         onValueChange = { onDockBlurChange(it) }
                     )
                     SliderRow(
-                        label = "Kekuatan tint putih kaca",
+                        label = "قوة اللون الأبيض للزجاج",
                         valueText = "${(dockTintAlpha * 100).toInt()}%",
                         value = dockTintAlpha,
                         valueRange = 0f..0.6f,
@@ -447,7 +480,7 @@ fun SettingsScreen(
                         onValueChange = { onDockTintAlphaChange(it) }
                     )
                     SliderRow(
-                        label = "Kegelapan tint dock",
+                        label = "غمقان لون الدوك",
                         valueText = "${(dockTintDark * 100).toInt()}%",
                         value = dockTintDark,
                         valueRange = 0f..1f,
@@ -455,28 +488,28 @@ fun SettingsScreen(
                         onValueChange = { onDockTintDarkChange(it) }
                     )
                     Text(
-                        text = "Berguna sesudah ganti wallpaper: atur blur & tint dock sampai serasi, berlaku LIVE. Batas blur mengikuti tier performa (Entry dibatasi biar tetap hemat & smooth).",
+                        text = "مفيد بعد تغيير الخلفية: ظبط ضبابية ولون الدوك لحد ما يتناسقوا، وبيتطبق فورًا. حد الضبابية بيتبع مستوى الأداء (الاقتصادي محدود عشان يفضل خفيف وناعم).",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { onResetDockGlass() }) {
-                        Text("Reset kaca dock ke default tier")
+                        Text("رجوع زجاج الدوك للافتراضي")
                     }
                     Spacer(modifier = Modifier.height(20.dp))
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Performa")
+                    SectionTitle("الأداء")
                     PerfTier.entries.forEach { tier ->
                         RadioRow(
-                            label = "${tier.label} — radius blur ${tier.blurRadiusDp.toInt()}dp",
+                            label = "${tier.label} — ضبابية ${tier.blurRadiusDp.toInt()}dp",
                             selected = perfTier == tier,
                             onClick = { onTierChange(tier) }
                         )
                     }
                     Text(
-                        text = "Entry mengurangi blur & mematikan bayangan ikon supaya tetap smooth di HP entry-level.",
+                        text = "المستوى الاقتصادي بيقلل الضبابية ويقفل ظلال الأيقونات عشان يفضل ناعم على الموبايلات الضعيفة.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -484,7 +517,7 @@ fun SettingsScreen(
 
                     }
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Aplikasi Dock")
+                    SectionTitle("تطبيقات الدوك")
                     }
                 }
                 items(4) { slotIndex ->
@@ -512,14 +545,14 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.padding(horizontal = 6.dp))
                             Text(
-                                text = "Slot ${slotIndex + 1}: ${entry.label}",
+                                text = "خانة ${slotIndex + 1}: ${entry.label}",
                                 fontSize = 15.sp,
                                 color = Color.Black,
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
                             Text(
-                                text = "Slot ${slotIndex + 1}: (kosong — ketuk buat memilih)",
+                                text = "خانة ${slotIndex + 1}: (فاضية — دوس للاختيار)",
                                 fontSize = 15.sp,
                                 color = Color(0xFF6E6E73),
                                 modifier = Modifier.weight(1f)
@@ -533,7 +566,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Control Center")
+                    SectionTitle("مركز التحكم")
                     CcStyle.entries.forEach { style ->
                         RadioRow(
                             label = style.label,
@@ -543,27 +576,27 @@ fun SettingsScreen(
                     }
                     Text(
                         text = if (!glassEnabled)
-                            "Liquid Glass mati, jadi Control Center otomatis pakai gaya iOS 18."
+                            "الزجاج السائل مقفول، فمركز التحكم بيشتغل تلقائيًا بشكل iOS 18."
                         else
-                            "Buka dengan geser dari tepi atas home screen, atau tombol di bawah.",
+                            "افتحه بسحبة من أعلى الشاشة الرئيسية، أو بالزرار اللي تحت.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { onOpenControlCenter() }) {
-                        Text("Buka Control Center")
+                        Text("افتح مركز التحكم")
                     }
                     }
                     Spacer(modifier = Modifier.height(20.dp))
 
                     SettingsCard(glassEnabled) {
-                    SectionTitle("App Library")
+                    SectionTitle("مكتبة التطبيقات")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Sembunyikan Settings bawaan dari App Library",
+                            text = "إخفاء إعدادات النظام من مكتبة التطبيقات",
                             fontSize = 15.sp,
                             color = Color.Black,
                             modifier = Modifier.weight(1f)
@@ -574,7 +607,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Cuma menyembunyikan ikon Settings bawaan HP dari daftar App Library (saat Control Center launcher dipakai). Aplikasi Settings-nya sendiri tidak diutak-atik.",
+                        text = "بيخفي بس أيقونة إعدادات الموبايل الأصلية من قائمة مكتبة التطبيقات. تطبيق الإعدادات نفسه مش بيتلمس.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
@@ -584,7 +617,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Dynamic Island")
+                    SectionTitle("الجزيرة الديناميكية")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -595,7 +628,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Dynamic Island",
+                                text = "الجزيرة الديناميكية",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.Black
@@ -603,10 +636,10 @@ fun SettingsScreen(
                             Text(
                                 text = when {
                                     !dynamicIslandUnlocked ->
-                                        "Terkunci — fitur khusus, buka halamannya"
+                                        "مقفولة — ميزة خاصة، افتح صفحتها"
                                     !islandRunning ->
-                                        "Mati — ketuk untuk halaman island"
-                                    else -> "Aktif — ketuk untuk atur & tes"
+                                        "مقفولة — دوس لصفحة الجزيرة"
+                                    else -> "شغالة — دوس للضبط والتجربة"
                                 },
                                 fontSize = 12.sp,
                                 color = Color(0xFF6E6E73)
@@ -624,13 +657,13 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(20.dp))
 
                     SettingsCard(glassEnabled) {
-                    SectionTitle("Pembaruan Aplikasi")
+                    SectionTitle("تحديثات التطبيق")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Cek versi terbaru otomatis",
+                            text = "التحقق من التحديثات تلقائيًا",
                             fontSize = 15.sp,
                             color = Color.Black,
                             modifier = Modifier.weight(1f)
@@ -641,15 +674,15 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Paling sering sekali sehari saat launcher dibuka, diam-diam ngecek rilis terbaru di GitHub. Kalau ada versi lebih baru, muncul baner + titik penanda di Pengaturan ini. Tanpa iklan, tanpa pelacakan.",
+                        text = "مرة في اليوم بالكتير عند فتح اللانشر، بيتحقق بهدوء من أحدث إصدار على GitHub. لو فيه نسخة أجدد بيظهر تنبيه ونقطة علامة في الإعدادات دي. من غير إعلانات ولا تتبع.",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Versi terpasang: $appVersion" +
+                        text = "الإصدار الحالي: $appVersion" +
                             if (updateVersion != null)
-                                " — versi $updateVersion sudah tersedia di atas"
+                                " — الإصدار $updateVersion متاح فوق"
                             else "",
                         fontSize = 13.sp,
                         color = Color.Black
@@ -657,25 +690,25 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (lastUpdateCheckMs > 0L)
-                            "Terakhir dicek: " + java.text.SimpleDateFormat(
+                            "آخر تحقق: " + java.text.SimpleDateFormat(
                                 "dd MMM yyyy, HH:mm",
                                 java.util.Locale.getDefault()
                             ).format(java.util.Date(lastUpdateCheckMs))
                         else
-                            "Terakhir dicek: belum pernah",
+                            "آخر تحقق: لسه ماتحققش",
                         fontSize = 12.sp,
                         color = Color(0xFF6E6E73)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { onCheckUpdatesNow() }) {
-                        Text("Cek sekarang")
+                        Text("تحقق دلوقتي")
                     }
                     }
                 }
                 item {
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(onClick = { onResetDock() }) {
-                        Text("Reset Dock ke Default")
+                        Text("رجوع الدوك للافتراضي")
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
@@ -700,26 +733,28 @@ internal fun SettingsCard(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(
-                if (glass) Color.White.copy(alpha = 0.78f)
-                else Color.White
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (glass) {
+            ClockGlassLightSurface(
+                shape = shape,
+                modifier = Modifier.matchParentSize(),
+                whiteTint = 0.82f,
+                shadowElevation = 8f
             )
-            .then(
-                if (glass) {
-                    Modifier.border(
-                        1.dp, Color.White.copy(alpha = 0.55f), shape
-                    )
-                } else {
-                    Modifier
-                }
+        } else {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .shadow(3.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(Color.White)
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        content()
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            content()
+        }
     }
 }
 
@@ -736,11 +771,18 @@ internal fun SectionTitle(text: String) {
 
 @Composable
 private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val (pressSource, pressScale) = rememberPressInteraction(0.98f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
+            .clickable(interactionSource = pressSource, indication = null) {
+                onClick()
+            }
             .padding(vertical = 4.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -771,13 +813,12 @@ private fun LockSettingsBlock(
     }
     val bioAvailable = remember(tick) { biometricAvailable(context) }
 
-    SectionTitle("Layar Kunci iOS")
+    SectionTitle("شاشة قفل iOS")
     Text(
-        text = "Batas jujur Android: aplikasi pihak ketiga TIDAK bisa " +
-            "mengganti lockscreen sistem. Layar ini adalah LAPISAN " +
-            "TAMPILAN gaya iOS yang muncul SESUDAH kunci bawaan HP " +
-            "(PIN/pola/sidik jari sistem) terbuka — kunci keamanan " +
-            "Android kamu tetap yang utama dan tidak dilemahkan.",
+        text = "حدود أندرويد بصراحة: التطبيقات الخارجية ما تقدرش " +
+            "تستبدل قفل النظام. الشاشة دي طبقة عرض بشكل iOS " +
+            "بتظهر بعد ما قفل الموبايل الأصلي (الرقم السري/النمط/البصمة) " +
+            "يتفتح — قفل أمان الأندرويد بتاعك بيفضل هو الأساسي ومش بيضعف.",
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
     )
@@ -788,7 +829,7 @@ private fun LockSettingsBlock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Aktifkan layar kunci iOS",
+            text = "تفعيل شاشة قفل iOS",
             fontSize = 15.sp,
             color = Color.Black,
             modifier = Modifier.weight(1f)
@@ -799,9 +840,9 @@ private fun LockSettingsBlock(
         )
     }
     Text(
-        text = "Layanan: " + if (serviceRunning) "aktif" else "mati" +
-            " · Izin tampil di atas aplikasi lain: " +
-            if (overlayGranted) "sudah diberikan ✓" else "belum diberikan",
+        text = "الخدمة: " + if (serviceRunning) "شغالة" else "مقفولة" +
+            " · إذن الظهور فوق التطبيقات: " +
+            if (overlayGranted) "متاح ✓" else "مش متاح",
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
     )
@@ -817,30 +858,30 @@ private fun LockSettingsBlock(
                 )
                 tick++
             }) {
-                Text("Izinkan overlay")
+                Text("اسمح بالظهور فوق التطبيقات")
             }
             Spacer(modifier = Modifier.padding(horizontal = 6.dp))
         }
         OutlinedButton(onClick = { onLockNow() }) {
-            Text("Kunci sekarang")
+            Text("اقفل دلوقتي")
         }
         Spacer(modifier = Modifier.padding(horizontal = 6.dp))
         OutlinedButton(onClick = { tick++ }) {
-            Text("Segarkan status")
+            Text("تحديث الحالة")
         }
     }
     Text(
-        text = "Tanpa izin overlay, layar kunci tampil sebagai lapisan " +
-            "di dalam launcher (tetap muncul sesudah layar mati & dibuka).",
+        text = "من غير إذن الظهور فوق التطبيقات، شاشة القفل بتظهر كطبقة " +
+            "داخل اللانشر (وبرده بتظهر بعد قفل الشاشة وفتحها).",
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
     )
     Spacer(modifier = Modifier.height(12.dp))
 
     Text(
-        text = "Notifikasi di layar kunci: " +
-            if (notifGranted) "izin akses sudah diberikan ✓"
-            else "izin akses belum diberikan",
+        text = "إشعارات شاشة القفل: " +
+            if (notifGranted) "إذن الوصول متاح ✓"
+            else "إذن الوصول مش متاح",
         fontSize = 14.sp,
         color = Color.Black
     )
@@ -853,13 +894,13 @@ private fun LockSettingsBlock(
             )
             tick++
         }) {
-            Text("Izinkan akses notifikasi")
+            Text("اسمح بالوصول للإشعارات")
         }
     }
     Spacer(modifier = Modifier.height(16.dp))
 
     Text(
-        text = "Pratinjau langsung — semua slider di bawah mengubahnya saat itu juga:",
+        text = "معاينة حية — كل المؤشرات اللي تحت بتغيرها في نفس اللحظة:",
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
     )
@@ -868,7 +909,7 @@ private fun LockSettingsBlock(
     Spacer(modifier = Modifier.height(16.dp))
 
     SliderRow(
-        label = "Ukuran jam",
+        label = "حجم الساعة",
         valueText = "${(lockPrefs.clockScale * 100).toInt()}%",
         value = lockPrefs.clockScale,
         valueRange = 0.7f..1.4f,
@@ -882,7 +923,7 @@ private fun LockSettingsBlock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Jam diperpanjang (lebih besar & lebar)",
+            text = "ساعة ممتدة (أكبر وأعرض)",
             fontSize = 14.sp,
             color = Color.Black,
             modifier = Modifier.weight(1f)
@@ -897,7 +938,7 @@ private fun LockSettingsBlock(
     Spacer(modifier = Modifier.height(8.dp))
 
     Text(
-        text = "Warna jam",
+        text = "لون الساعة",
         fontSize = 14.sp,
         color = Color.Black
     )
@@ -911,7 +952,7 @@ private fun LockSettingsBlock(
     Spacer(modifier = Modifier.height(8.dp))
 
     SliderRow(
-        label = "Ketebalan font jam",
+        label = "سُمك خط الساعة",
         valueText = "${lockPrefs.clockWeight}",
         value = lockPrefs.clockWeight.toFloat(),
         valueRange = 200f..900f,
@@ -922,8 +963,8 @@ private fun LockSettingsBlock(
         }
     )
     SliderRow(
-        label = "Blur wallpaper di belakang jam",
-        valueText = "${lockPrefs.wallpaperBlurDp.toInt()}dp (dibatasi tier performa)",
+        label = "ضبابية الخلفية ورا الساعة",
+        valueText = "${lockPrefs.wallpaperBlurDp.toInt()}dp (محدود بمستوى الأداء)",
         value = lockPrefs.wallpaperBlurDp,
         valueRange = 0f..40f,
         enabled = true,
@@ -932,7 +973,7 @@ private fun LockSettingsBlock(
         }
     )
     SliderRow(
-        label = "Intensitas Liquid Glass elemen kunci",
+        label = "قوة الزجاج السائل لعناصر القفل",
         valueText = "${(lockPrefs.glassIntensity * 100).toInt()}%",
         value = lockPrefs.glassIntensity,
         valueRange = 0f..1f,
@@ -943,9 +984,9 @@ private fun LockSettingsBlock(
     )
     Text(
         text = if (lockGlassStyleIs26) {
-            "Gaya elemen kunci mengikuti gaya global (iOS 26 Liquid Glass)."
+            "شكل عناصر القفل بيتبع الشكل العام (iOS 26 بالزجاج السائل)."
         } else {
-            "Gaya kunci sekarang solid ala iOS 18 (Liquid Glass mati atau gaya iOS 18 dipilih) — slider kaca nonaktif."
+            "شكل القفل دلوقتي صلب بأسلوب iOS 18 (الزجاج السائل مقفول أو شكل iOS 18 مختار) — مؤشر الزجاج واقف."
         },
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
@@ -957,7 +998,7 @@ private fun LockSettingsBlock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Buka dengan sidik jari/wajah",
+            text = "الفتح بالبصمة/الوش",
             fontSize = 14.sp,
             color = Color.Black,
             modifier = Modifier.weight(1f)
@@ -971,9 +1012,9 @@ private fun LockSettingsBlock(
     }
     Text(
         text = if (bioAvailable) {
-            "Geser ke atas di layar kunci akan meminta sidik jari/wajah. Biometrik ini hanya membuka lapisan tampilan, bukan pengganti kunci sistem."
+            "السحب لفوق على شاشة القفل هيطلب البصمة/الوش. البصمة دي بتفتح طبقة العرض بس، مش بديل عن قفل النظام."
         } else {
-            "HP ini belum ada sidik jari/wajah yang terdaftar — membuka kunci cukup geser ke atas."
+            "الموبايل ده لسه مفيهوش بصمة/وش متسجل — الفتح بيكفيه السحب لفوق."
         },
         fontSize = 12.sp,
         color = Color(0xFF6E6E73)
@@ -987,33 +1028,38 @@ private fun LockColorEditor(
     onColorChange: (Int) -> Unit
 ) {
     val swatches = listOf(
-        "Putih" to 0xFFFFFFFF.toInt(),
-        "Hitam" to 0xFF111111.toInt(),
-        "Kuning" to 0xFFFFD60A.toInt(),
-        "Biru" to 0xFF0A84FF.toInt(),
-        "Hijau" to 0xFF30D158.toInt(),
-        "Pink" to 0xFFFF6482.toInt(),
-        "Ungu" to 0xFFBF5AF2.toInt()
+        "أبيض" to 0xFFFFFFFF.toInt(),
+        "أسود" to 0xFF111111.toInt(),
+        "أصفر" to 0xFFFFD60A.toInt(),
+        "أزرق" to 0xFF0A84FF.toInt(),
+        "أخضر" to 0xFF30D158.toInt(),
+        "وردي" to 0xFFFF6482.toInt(),
+        "بنفسجي" to 0xFFBF5AF2.toInt()
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         swatches.forEach { (_, argb) ->
+            val swatchScale by animateFloatAsState(
+                targetValue = if (argb == colorArgb) 1.2f else 1f,
+                animationSpec = IosMotion.Snappy,
+                label = "lockSwatch"
+            )
             Box(
                 modifier = Modifier
                     .size(34.dp)
+                    .graphicsLayer {
+                        scaleX = swatchScale
+                        scaleY = swatchScale
+                    }
+                    .shadow(
+                        if (argb == colorArgb) 8.dp else 2.dp,
+                        RoundedCornerShape(50),
+                        clip = false
+                    )
                     .clip(RoundedCornerShape(50))
                     .background(Color(argb))
-                    .border(
-                        width = if (argb == colorArgb) 3.dp else 1.dp,
-                        color = if (argb == colorArgb) {
-                            Color(0xFF007AFF)
-                        } else {
-                            Color.Black.copy(alpha = 0.25f)
-                        },
-                        shape = RoundedCornerShape(50)
-                    )
                     .clickable { onColorChange(argb) }
             )
         }
@@ -1036,7 +1082,7 @@ private fun LockColorEditor(
         )
     }
     SliderRow(
-        label = "Hue",
+        label = "درجة اللون",
         valueText = "${hue.toInt()}°",
         value = hue,
         valueRange = 0f..360f,
@@ -1044,7 +1090,7 @@ private fun LockColorEditor(
         onValueChange = { hue = it; applyHsv() }
     )
     SliderRow(
-        label = "Saturasi",
+        label = "التشبع",
         valueText = "${(sat * 100).toInt()}%",
         value = sat,
         valueRange = 0f..1f,
@@ -1052,7 +1098,7 @@ private fun LockColorEditor(
         onValueChange = { sat = it; applyHsv() }
     )
     SliderRow(
-        label = "Terang",
+        label = "الإضاءة",
         valueText = "${(value * 100).toInt()}%",
         value = value,
         valueRange = 0f..1f,
