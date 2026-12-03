@@ -35,23 +35,6 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    /** Ask Android to make Device Agent the default home app (the
-     *  integrated iOS launcher serves the HOME role). */
-    private fun requestDefaultHome() {
-        try {
-            val rm = getSystemService(android.app.role.RoleManager::class.java)
-            if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) &&
-                !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
-                startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 4711)
-                return
-            }
-        } catch (e: Exception) { }
-        try {
-            startActivity(android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) { }
-    }
-
     private fun field(prefs: android.content.SharedPreferences, k: String, hint: String, secret: Boolean = false) =
         EditText(this).apply {
             this.hint = hint
@@ -60,9 +43,6 @@ class MainActivity : Activity() {
         }
 
     override fun onCreate(b: Bundle?) {
-        // Launcher privileged toggles (Wi-Fi/data/airplane/Bluetooth)
-        // run through Shizuku when it is live; see ShizukuShellBridge.
-        net.adnan120hz.launcher.ShellBridgeRegistry.bridge = ShizukuShellBridge
         LockSetup.cleanupOnce(applicationContext)
         super.onCreate(b)
         val prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
@@ -301,26 +281,6 @@ class MainActivity : Activity() {
             }
             aodBar("تبدأ الساعة", "aod_start", 7)
             aodBar("تنتهي الساعة (0 = نص الليل)", "aod_end", 0)
-            addView(TextView(this@MainActivity).apply { text = "الشاشة الرئيسية (اللانشر)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
-            addView(TextView(this@MainActivity).apply { text = "لانشر بشكل الآيفون (iOS 26): دوك زجاجي، مركز تحكم، مكتبة تطبيقات، وDynamic Island. إعدادات اللانشر من ضغطة طويلة على الشاشة الرئيسية. الرجوع للانشر الأصلي من إعدادات الموبايل في أي وقت."; textSize = 13f })
-            addView(android.widget.Button(this@MainActivity).apply { text = "تعيين Device Agent كشاشة رئيسية"; setOnClickListener { requestDefaultHome() } })
-            addView(TextView(this@MainActivity).apply { text = "الجزيرة (Dynamic Island)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
-            addView(android.widget.CheckBox(this@MainActivity).apply { text = "الجزيرة مفعّلة"; isChecked = prefs.getBoolean("island_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("island_on", on).apply(); run { MediaListener.inst?.let { l -> MediaListener.island?.stop(); MediaListener.island = IslandHost(l).also { x -> x.start() } } } } })
-            fun islandBar(label: String, key: String, min: Int, max: Int, def: Int) {
-                val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
-                addView(tv)
-                addView(android.widget.SeekBar(this@MainActivity).apply {
-                    this.max = max - min; progress = prefs.getInt(key, def) - min
-                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, u: Boolean) { tv.text = "$label: ${p + min}" }
-                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { prefs.edit().putInt(key, (sb?.progress ?: 0) + min).apply(); MediaListener.island?.demo() }
-                    })
-                })
-            }
-            islandBar("الحجم %", "island_sc", 70, 150, 100)
-            islandBar("إزاحة أفقية (px)", "island_dx", -80, 80, 0)
-            islandBar("إزاحة رأسية (px)", "island_dy", -80, 80, 0)
             fun headsUp(v: Int) {
                 Thread {
                     val r = try {
@@ -337,8 +297,6 @@ class MainActivity : Activity() {
             }
             addView(Button(this@MainActivity).apply { text = "إلغاء الإشعارات العائمة (النظام)"; setOnClickListener { headsUp(0) } })
             addView(Button(this@MainActivity).apply { text = "رجّع الإشعارات العائمة"; setOnClickListener { headsUp(1) } })
-            addView(Button(this@MainActivity).apply { text = "ضبط مكان الكاميرا"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else { i.calibrate(); Toast.makeText(this@MainActivity, "اخرج لأي شاشة: اسحب الدايرة الخضرا على العدسة وظبط الحجم بـ + و −", Toast.LENGTH_LONG).show() } } })
-            addView(Button(this@MainActivity).apply { text = "جرّب الجزيرة"; setOnClickListener { val i = MediaListener.island; if (i == null) Toast.makeText(this@MainActivity, "فعّل قارئ الإشعارات الأول", Toast.LENGTH_LONG).show() else i.demo() } })
             addView(Button(this@MainActivity).apply {
                 text = "تفعيل شاشة القفل الجديدة (يمنح كل الأذونات)"
                 setOnClickListener {
