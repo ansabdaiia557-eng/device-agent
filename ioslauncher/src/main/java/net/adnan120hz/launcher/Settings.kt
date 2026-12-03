@@ -13,16 +13,16 @@ enum class IconStyle(val label: String) {
 /** Performance tier. Drives the glass blur radius (cheaper = smoother on
  *  weak GPUs) and whether icon drop shadows are drawn. */
 enum class PerfTier(val label: String, val blurRadiusDp: Float) {
-    ENTRY("Entry", 10f),
-    MID("Mid", 24f),
-    FLAGSHIP("Flagship", 40f)
+    ENTRY("اقتصادي", 10f),
+    MID("متوسط", 24f),
+    FLAGSHIP("قوي", 40f)
 }
 
 /** Control Center visual style. Liquid Glass (iOS 26) needs the global
  *  Liquid Glass toggle ON; otherwise the panel falls back to iOS 18. */
 enum class CcStyle(val label: String) {
-    IOS26("iOS 26 (Liquid Glass)"),
-    IOS18("iOS 18 (klasik)")
+    IOS26("iOS 26 (زجاج سائل)"),
+    IOS18("iOS 18 (كلاسيك)")
 }
 
 /** App open/close animation style (Phase 5). iOS 18 = the classic
@@ -31,8 +31,8 @@ enum class CcStyle(val label: String) {
  *  blur of the home surface while the app opens. Motion smoothness
  *  always wins over effect cost: blur radius scales with the tier. */
 enum class AnimStyle(val label: String) {
-    IOS18("iOS 18 (klasik)"),
-    IOS26("iOS 26 (fluid)")
+    IOS18("iOS 18 (كلاسيك)"),
+    IOS26("iOS 26 (انسيابي)")
 }
 
 /** Persistent launcher settings, stored in the same prefs file the
@@ -282,9 +282,15 @@ class LauncherStore(context: Context) {
             prefs.edit().putFloat(KEY_ISLAND_OFFSET_X, value).apply()
         }
 
-    /** Vertical offset from the top edge, in dp (0 .. 96). */
+    /**
+     * Vertical gap between the status bar's bottom edge and the
+     * island, in dp (0 .. 96). Corner-island redesign: the island is
+     * anchored top-left just under the status bar, so the default
+     * gap is a small 4dp (was 14dp from the screen top, which sat
+     * noticeably low).
+     */
     var islandOffsetYDp: Float
-        get() = prefs.getFloat(KEY_ISLAND_OFFSET_Y, 14f)
+        get() = prefs.getFloat(KEY_ISLAND_OFFSET_Y, ISLAND_DEFAULT_OFFSET_Y_DP)
         set(value) {
             prefs.edit().putFloat(KEY_ISLAND_OFFSET_Y, value).apply()
         }
@@ -294,8 +300,21 @@ class LauncherStore(context: Context) {
             .putFloat(KEY_ISLAND_SCALE, 1.0f)
             .putFloat(KEY_ISLAND_WIDTH, 1.0f)
             .putFloat(KEY_ISLAND_OFFSET_X, 0f)
-            .putFloat(KEY_ISLAND_OFFSET_Y, 14f)
+            .putFloat(KEY_ISLAND_OFFSET_Y, ISLAND_DEFAULT_OFFSET_Y_DP)
             .apply()
+    }
+
+    init {
+        // One-time migration for the corner-island redesign: devices
+        // still on the old 14dp default move up to the new 4dp gap.
+        // A value the user deliberately set to something else is kept.
+        if (!prefs.getBoolean(KEY_ISLAND_Y_MIGRATED, false)) {
+            val edit = prefs.edit().putBoolean(KEY_ISLAND_Y_MIGRATED, true)
+            if (prefs.getFloat(KEY_ISLAND_OFFSET_Y, 14f) == 14f) {
+                edit.putFloat(KEY_ISLAND_OFFSET_Y, ISLAND_DEFAULT_OFFSET_Y_DP)
+            }
+            edit.apply()
+        }
     }
 
     /** Release page to open when the update banner is tapped. */
@@ -337,6 +356,8 @@ class LauncherStore(context: Context) {
         private const val KEY_ISLAND_WIDTH = "island_width_factor"
         private const val KEY_ISLAND_OFFSET_X = "island_offset_x_dp"
         private const val KEY_ISLAND_OFFSET_Y = "island_offset_y_dp"
+        private const val KEY_ISLAND_Y_MIGRATED = "island_y_migrated_v2"
+        const val ISLAND_DEFAULT_OFFSET_Y_DP = 4f
         private const val KEY_ISLAND_ENABLED = "island_enabled"
         private const val KEY_ICON_VARIANT = "icon_variant"
         private const val KEY_ICON_TINT = "icon_tint_argb"
