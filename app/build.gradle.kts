@@ -5,11 +5,11 @@ plugins {
 android {
     lint { abortOnError = false; checkReleaseBuilds = false }
     namespace = "com.anas.deviceagent"
-    compileSdk = 35
+    compileSdk = 34
     defaultConfig {
         applicationId = "com.anas.deviceagent"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 34
         versionCode = 112
         versionName = "0.88"
     }
