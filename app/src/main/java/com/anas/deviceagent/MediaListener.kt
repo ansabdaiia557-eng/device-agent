@@ -17,7 +17,6 @@ class MediaListener : NotificationListenerService() {
     private val sweep = Runnable { sweepMedia() }
     companion object {
         @Volatile var inst: MediaListener? = null
-        @Volatile var island: IslandHost? = null
         @Volatile var onChange: (() -> Unit)? = null
         fun dismiss(key: String) { try { inst?.cancelNotification(key) } catch (e: Throwable) {} }
     }
@@ -46,7 +45,6 @@ class MediaListener : NotificationListenerService() {
     override fun onListenerConnected() {
         inst = this
         NotifState.rebuild(this)
-        try { island?.stop(); island = IslandHost(this).also { it.start() } } catch (e: Throwable) {}
         Thread { LockAssets.load(this) }.start()
         if (LockSetup.enabled(this)) LockSetup.startService(this)
         try {
@@ -54,12 +52,11 @@ class MediaListener : NotificationListenerService() {
             registerReceiver(rx, f)
         } catch (e: Throwable) {}
     }
-    override fun onListenerDisconnected() { try { island?.stop() } catch (e: Throwable) {}; island = null; inst = null; try { unregisterReceiver(rx) } catch (e: Throwable) {} }
+    override fun onListenerDisconnected() { inst = null; try { unregisterReceiver(rx) } catch (e: Throwable) {} }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         NotifState.rebuild(this); onChange?.invoke()
         if (sbn != null) try { AodState.onPosted(this, sbn.packageName, isMedia(sbn), sbn.key) } catch (e: Throwable) {}
-        if (sbn != null) try { island?.posted(sbn) } catch (e: Throwable) {}
         if (sbn != null && hideOn() && isMedia(sbn)) { h.removeCallbacks(sweep); h.postDelayed(sweep, 350) }
     }
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) { NotifState.rebuild(this); onChange?.invoke(); try { AodState.onChanged() } catch (e: Throwable) {}; if (sbn != null) try { island?.removed(sbn) } catch (e: Throwable) {} }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) { NotifState.rebuild(this); onChange?.invoke(); try { AodState.onChanged() } catch (e: Throwable) {} }
 }
