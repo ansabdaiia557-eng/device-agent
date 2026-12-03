@@ -8,7 +8,7 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "com.anas.deviceagent"
-        minSdk = 29
+        minSdk = 26
         targetSdk = 34
         versionCode = 112
         versionName = "0.88"
@@ -37,5 +37,4 @@ android {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation(project(":ioslauncher"))
 }
