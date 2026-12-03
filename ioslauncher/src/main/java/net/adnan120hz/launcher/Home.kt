@@ -32,7 +32,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -140,43 +142,10 @@ internal fun GlassBackground(
                 ) {
                     WallpaperBackground(Modifier.fillMaxSize())
                 }
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color.White.copy(alpha = tintAlpha))
-                )
-                if (tintDarkness > 0f) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(
-                                Color.Black.copy(alpha = tintDarkness * 0.55f)
-                            )
-                    )
-                }
+                ClockGlassLayers(Modifier.matchParentSize(), whiteTint = tintAlpha, darkShade = 0.10f + tintDarkness * 0.45f)
             }
             glassEnabled -> {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.50f),
-                                    Color.White.copy(alpha = 0.28f)
-                                )
-                            )
-                        )
-                )
-                if (tintDarkness > 0f) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(
-                                Color.Black.copy(alpha = tintDarkness * 0.55f)
-                            )
-                    )
-                }
+                ClockGlassLayers(Modifier.matchParentSize(), whiteTint = 0.30f, darkShade = 0.10f + tintDarkness * 0.45f)
             }
             else -> {
                 Box(
@@ -192,17 +161,76 @@ internal fun GlassBackground(
                 )
             }
         }
+    }
+}
+
+/**
+ * The lock-clock glass layers over a (possibly blurred) backdrop:
+ * dark shade for contrast, clean white tint, top-light gradient,
+ * sheen, diagonal reflection. No border, no rim — the caller's
+ * soft shadow provides the lift. Alphas mirror the lock clock
+ * (tint 14/255 base, gradient white 44->0 / dark 0->28, sheen
+ * 66->10, reflection 26->0).
+ */
+@Composable
+internal fun ClockGlassLayers(
+    modifier: Modifier = Modifier,
+    whiteTint: Float,
+    darkShade: Float
+) {
+    Box(modifier = modifier) {
+    if (darkShade > 0f) {
         Box(
             Modifier
                 .matchParentSize()
-                .border(
-                    1.dp,
-                    if (glassEnabled) Color.White.copy(alpha = 0.35f)
-                    else Color.Black.copy(alpha = 0.06f),
-                    shape
-                )
+                .background(Color(0xFF0C0E12).copy(alpha = darkShade))
         )
     }
+    if (whiteTint > 0f) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Color.White.copy(alpha = whiteTint))
+        )
+    }
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.17f),
+                    0.5f to Color.White.copy(alpha = 0f),
+                    0.5f to Color(0xFF0A0C10).copy(alpha = 0f),
+                    1f to Color(0xFF0A0C10).copy(alpha = 0.11f)
+                )
+            )
+    )
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.02f)
+                    )
+                )
+            )
+    )
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0f),
+                        Color.White.copy(alpha = 0.10f)
+                    ),
+                    start = Offset(0f, 4000f),
+                    end = Offset(4000f, 0f)
+                )
+            )
+    )    }
 }
 
 /**
@@ -327,15 +355,6 @@ fun AppIconImage(
                         )
                     )
             )
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = if (cfg.dark) 0.30f else 0.55f),
-                        shape
-                    )
-            )
         }
     }
 }
@@ -353,14 +372,18 @@ fun AppIconCell(
     // 0.8.0 jiggle edit mode (iOS): while editing, every icon rotates
     // gently around its centre with a per-icon phase; long-press enters.
     editing: Boolean = false,
-    onEnterEdit: () -> Unit = {}
+    onEnterEdit: () -> Unit = {},
+    // Home entrance cascade: -1 = no entrance; otherwise the icon's
+    // stagger slot (springs in when [entranceTick] flips on).
+    entranceIndex: Int = -1,
+    entranceTick: Int = 0
 ) {
     val context = LocalContext.current
     var rect by remember { mutableStateOf<Rect?>(null) }
     val jiggleAngle = remember(app.packageName, editing) {
         if (!editing) null else {
             val phase = (app.packageName.hashCode() and 0x7fffffff) % 1000 / 1000f
-            Animatable(-1.1f + phase * 0.4f)
+            Animatable(-1.2f + phase * 0.4f)
         }
     }
     LaunchedEffect(jiggleAngle) {
@@ -369,49 +392,56 @@ fun AppIconCell(
             anim.animateTo(
                 -anim.value,
                 animationSpec = tween(
-                    durationMillis = 110 + (anim.value.hashCode() % 30).absoluteValue,
-                    easing = androidx.compose.animation.core.LinearEasing
+                    durationMillis = 130 + (anim.value.hashCode() % 30).absoluteValue,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
                 )
             )
         }
     }
-    // Phase 5 (iOS 26 fluid): the tapped icon spring-squashes while its
-    // app flies open — physics, never a stiff linear shrink — and
-    // springs back when the user returns home. iOS 18 stays crisp.
+    // Edit-mode entry pop: icons spring up a touch when jiggle starts.
+    val editPop by animateFloatAsState(
+        targetValue = if (editing) 1.05f else 1f,
+        animationSpec = IosMotion.Snappy,
+        label = "editPop"
+    )
+    // iOS press response: the icon answers on pointer-DOWN with the
+    // interactive spring (response 0.15) and springs back with a
+    // slight overshoot on release — before any launch happens.
+    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.9f)
+    // Outgoing launch: the icon itself does not squash (SpringBoard
+    // grows the window out of it); it dissolves into the opening
+    // window while the home surface pulls back behind it.
     val isOutgoing = animStyle == AnimStyle.IOS26 &&
         OutgoingLaunch.activePackage == app.packageName
-    val pressScale by animateFloatAsState(
-        targetValue = if (isOutgoing) 0.86f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.42f,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "iconPress"
-    )
-    // 0.7.0: while the app window grows out of this icon, the icon
-    // itself dissolves into it (quick fade), exactly like the reference
-    // video where the glyph becomes the window.
     val outgoingAlpha by animateFloatAsState(
         targetValue = if (isOutgoing) 0f else 1f,
-        animationSpec = tween(durationMillis = 210),
+        animationSpec = tween(durationMillis = 160),
         label = "iconOutAlpha"
     )
-    // 0.7.0 "close" flight, launcher side: on return this icon springs
-    // in from 122% with a soft bounce (landing), while the system plays
-    // its own exit window animation over us.
+    // "Close" flight, launcher side: on return the icon lands from
+    // slightly large on the SpringBoard close spring (0.336s) with a
+    // whisper of overshoot, while the system plays its own exit
+    // window animation over us.
     val landing = animStyle == AnimStyle.IOS26 &&
         OutgoingLaunch.landingPackage == app.packageName
     val landingScale = remember { Animatable(1f) }
     LaunchedEffect(landing) {
         if (landing) {
-            landingScale.snapTo(1.22f)
-            landingScale.animateTo(
-                1f,
-                spring(
-                    dampingRatio = 0.45f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
+            landingScale.snapTo(1.14f)
+            landingScale.animateTo(1f, IosMotion.IconLanding)
+        }
+    }
+    // Home entrance cascade (unlock / first show): icons spring from
+    // 1.12 scale + faded, staggered by slot, then stop.
+    val entranceScale = remember(app.packageName) { Animatable(1f) }
+    val entranceAlpha = remember(app.packageName) { Animatable(1f) }
+    LaunchedEffect(entranceTick) {
+        if (entranceTick > 0 && entranceIndex >= 0) {
+            entranceScale.snapTo(1.12f)
+            entranceAlpha.snapTo(0f)
+            kotlinx.coroutines.delay(entranceIndex * 18L)
+            launch { entranceAlpha.animateTo(1f, IosMotion.Snappy) }
+            entranceScale.animateTo(1f, IosMotion.Snappy)
         }
     }
     val isSelf = app.packageName == context.packageName
@@ -420,6 +450,8 @@ fun AppIconCell(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
+                interactionSource = pressSource,
+                indication = null,
                 onClick = {
                     if (editing) {
                         // iOS jiggle semantics: tapping any icon while
@@ -435,6 +467,9 @@ fun AppIconCell(
                     }
                 },
                 onLongClick = {
+                    rootView.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS
+                    )
                     if (editing) onIconLongPress(app)
                     else {
                         onEnterEdit()
@@ -450,10 +485,12 @@ fun AppIconCell(
             sizeDp = iconSize,
             cfg = cfg,
             modifier = Modifier.graphicsLayer {
-                val combined = pressScale * landingScale.value
-                scaleX = combined
-                scaleY = combined
-                alpha = outgoingAlpha
+                // Jelly press: squash-and-stretch on the iOS press
+                // spring (UI Moments "Jelly Cube", MIT).
+                val rest = landingScale.value * entranceScale.value * editPop
+                scaleX = jellyX * rest
+                scaleY = jellyY * rest
+                alpha = outgoingAlpha * entranceAlpha.value
                 jiggleAngle?.let { rotationZ = it.value }
             },
             onBounds = { rect = it }
@@ -472,7 +509,10 @@ fun AppIconCell(
                     Offset(0f, 1f),
                     3f
                 )
-            )
+            ),
+            modifier = Modifier.graphicsLayer {
+                alpha = outgoingAlpha * entranceAlpha.value
+            }
         )
     }
 }
@@ -488,7 +528,9 @@ private fun AppPage(
     onSelfClick: () -> Unit,
     editing: Boolean = false,
     onEnterEdit: () -> Unit = {},
-    onExitEdit: () -> Unit = {}
+    onExitEdit: () -> Unit = {},
+    entranceTick: Int = 0,
+    pageIndex: Int = 0
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Adaptive grid geometry (0.7.0): icon size & rhythm scale with
@@ -524,19 +566,25 @@ private fun AppPage(
                 .padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(rowSpacing)
         ) {
-            pageApps.chunked(4).forEach { rowApps ->
+            pageApps.chunked(4).forEachIndexed { rowIdx, rowApps ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    rowApps.forEach { app ->
+                    rowApps.forEachIndexed { colIdx, app ->
                         Box(modifier = Modifier.weight(1f)) {
                             AppIconCell(
                                 app, cfg, rootView, animStyle,
                                 onIconLongPress, onSelfClick,
                                 iconSize = iconSize,
                                 editing = editing,
-                                onEnterEdit = onEnterEdit
+                                onEnterEdit = onEnterEdit,
+                                entranceIndex = if (pageIndex == 0) {
+                                    rowIdx * 4 + colIdx
+                                } else {
+                                    -1
+                                },
+                                entranceTick = entranceTick
                             )
                         }
                     }
@@ -550,11 +598,18 @@ private fun AppPage(
 }
 
 @Composable
-private fun PageDots(count: Int, current: Int) {
+private fun PageDots(
+    count: Int,
+    pagerState: androidx.compose.foundation.pager.PagerState
+) {
     if (count <= 0) {
         Spacer(modifier = Modifier.height(19.dp))
         return
     }
+    // iOS page indicator: the active dot stretches into a pill and
+    // the stretch FOLLOWS the scroll position continuously (driven
+    // by the pager's offset, which itself settles on a spring), so
+    // dots morph mid-swipe instead of snapping per page.
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -563,27 +618,17 @@ private fun PageDots(count: Int, current: Int) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(count) { i ->
-            // 0.8.0 (iOS 26 page indicator): the active dot spring-widens
-            // into a small pill as the page changes, instead of a static
-            // 7.dp dot — same physics language as the rest of the system.
-            val targetWidth = if (i == current) 18.dp else 7.dp
-            val width by androidx.compose.animation.core.animateDpAsState(
-                targetValue = targetWidth,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "pageDot"
-            )
+            val distance = pagerState.getOffsetDistanceInPages(i)
+            val closeness = (1f - distance.absoluteValue).coerceIn(0f, 1f)
+            val widthDp = 7f + 11f * closeness
             Box(
                 modifier = Modifier
                     .padding(horizontal = 3.dp)
-                    .width(width)
+                    .width(widthDp.dp)
                     .height(7.dp)
                     .clip(RoundedCornerShape(50))
                     .background(
-                        if (i == current) Color.White
-                        else Color.White.copy(alpha = 0.45f)
+                        Color.White.copy(alpha = 0.45f + 0.55f * closeness)
                     )
             )
         }
@@ -598,14 +643,29 @@ private fun SearchPill(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
+    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.94f)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
+                .graphicsLayer {
+                    scaleX = jellyX
+                    scaleY = jellyY
+                }
+                .shadow(
+                    elevation = 10.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                    spotColor = Color.Black.copy(alpha = 0.30f)
+                )
                 .clip(shape)
-                .clickable { onClick() }
+                .clickable(
+                    interactionSource = pressSource,
+                    indication = null
+                ) { onClick() }
         ) {
             GlassBackground(
                 shape = shape,
@@ -617,9 +677,16 @@ private fun SearchPill(
                 modifier = Modifier.matchParentSize()
             )
             Text(
-                text = "Search",
+                text = "بحث",
                 fontSize = 13.sp,
                 color = if (glassEnabled) Color.White else Color(0xFF3A3A3C),
+                style = TextStyle(
+                    shadow = Shadow(
+                        Color.Black.copy(alpha = 0.35f),
+                        Offset(0f, 1f),
+                        2f
+                    )
+                ),
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 7.dp)
             )
         }
@@ -645,6 +712,13 @@ private fun GlassDock(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp)
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.20f),
+                spotColor = Color.Black.copy(alpha = 0.33f)
+            )
     ) {
         GlassBackground(
             shape = shape,
@@ -667,30 +741,58 @@ private fun GlassDock(
             dockEntries.forEach { entry ->
                 if (entry != null) {
                     var rect by remember(entry.packageName) { mutableStateOf<Rect?>(null) }
+                    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.9f)
                     AppIconImage(
                         app = entry,
                         sizeDp = 58.dp,
                         cfg = cfg,
                         modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = jellyX
+                                scaleY = jellyY
+                            }
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable {
+                            .clickable(
+                                interactionSource = pressSource,
+                                // Glass ripple (UI Moments "Ripple
+                                // Pad", MIT): light, short bloom.
+                                indication = androidx.compose.material3.ripple(
+                                    color = Color.White.copy(alpha = 0.25f),
+                                    bounded = true
+                                )
+                            ) {
                                 launchApp(context, entry.packageName, rootView, rect)
                             },
                         onBounds = { rect = it }
                     )
                 } else {
+                    val (pressSource, jellyX, jellyY) = rememberJellyPress(0.92f)
                     Box(
                         modifier = Modifier
                             .size(58.dp)
+                            .graphicsLayer {
+                                scaleX = jellyX
+                                scaleY = jellyY
+                            }
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .clickable { onEmptySlotClick() },
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable(
+                                interactionSource = pressSource,
+                                indication = null
+                            ) { onEmptySlotClick() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "+",
                             fontSize = 24.sp,
-                            color = if (glassEnabled) Color.White else Color(0xFF3A3A3C)
+                            color = if (glassEnabled) Color.White else Color(0xFF3A3A3C),
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Offset(0f, 1f),
+                                    2f
+                                )
+                            )
                         )
                     }
                 }
@@ -699,6 +801,7 @@ private fun GlassDock(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     dynamicIslandUnlocked: Boolean,
@@ -1193,54 +1296,136 @@ fun HomeScreen(
         (entries + List(4) { null }).take(4)
     }
 
-    // ---- Phase 5: outgoing-launch progress ---------------------------
+    // ---- Outgoing-launch choreography (SpringBoard values) ----------
     // 0 = home at rest, 1 = the launched app has fully flown open.
-    // In the iOS 26 fluid style the whole home surface (wallpaper +
-    // icons) progressively blurs behind the opening window, like the
-    // reference: driven by a spring so the wash eases in with physics
-    // instead of a stiff linear ramp, and washed back out on return.
-    // iOS 18 keeps the classic crisp zoom — no blur, short tween.
-    // Blur is a real GPU RenderEffect (Modifier.blur, API 31+); below
-    // that the layer only fades slightly. Radius is tier-scaled (and
-    // capped per tier) so smooth frames always outrank the effect.
+    // SpringBoard shrinks the home screen to 0.88 on a slow spring
+    // (response 0.7, damping 0.88) while the app card zooms on its
+    // own 0.24s spring; the return grows back on the same 0.7 spring.
+    // The blur wash rides the same progress so layers never drift.
+    // iOS 18 style: crisper, shallower pull-back, no blur.
     val fluidActive = animStyle == AnimStyle.IOS26 &&
         OutgoingLaunch.activePackage != null
     val launchProgress by animateFloatAsState(
         targetValue = if (fluidActive) 1f else 0f,
-        animationSpec = if (fluidActive) {
-            spring(
-                dampingRatio = 0.85f,
-                stiffness = Spring.StiffnessMediumLow
-            )
+        animationSpec = if (animStyle == AnimStyle.IOS26) {
+            IosMotion.HomeDepth
         } else {
-            tween(durationMillis = 220)
+            IosMotion.Sheet
         },
         label = "launchProgress"
     )
+    val launchPullBack = if (animStyle == AnimStyle.IOS26) 0.12f else 0.04f
+
+    // ---- Control Center: one progress drives everything -------------
+    // Finger-tracked from the top edge, released with velocity
+    // projection (WWDC): the projected landing point decides open vs
+    // close, and the spring inherits the finger's velocity so there
+    // is no seam at hand-off. Panel offset, home blur, home scale
+    // and scrim all derive from this single scalar.
+    val ccProgress = remember { Animatable(0f) }
+    var ccMounted by remember { mutableStateOf(false) }
+    var ccDragging by remember { mutableStateOf(false) }
+    val ccScope = rememberCoroutineScope()
+    fun setCcOpen(open: Boolean, velocityPerSec: Float = 0f) {
+        ccScope.launch {
+            if (open) {
+                ccMounted = true
+                showControlCenter = true
+                ccProgress.animateTo(
+                    1f,
+                    if (velocityPerSec != 0f) IosMotion.SheetMomentum
+                    else IosMotion.Sheet,
+                    initialVelocity = velocityPerSec
+                )
+            } else {
+                showControlCenter = false
+                ccProgress.animateTo(
+                    0f,
+                    if (velocityPerSec != 0f) IosMotion.SheetMomentum
+                    else IosMotion.Sheet,
+                    initialVelocity = velocityPerSec
+                )
+                ccMounted = false
+            }
+        }
+    }
+    // Settings / other callers flip showControlCenter directly.
+    LaunchedEffect(showControlCenter) {
+        if (showControlCenter && !ccDragging &&
+            ccProgress.value < 1f && !ccProgress.isRunning
+        ) {
+            setCcOpen(true)
+        } else if (!showControlCenter && ccMounted && !ccDragging) {
+            setCcOpen(false)
+        }
+    }
+
+    // Home entrance cascade: plays on first show and whenever the
+    // lock layer dismisses back to home.
+    var entranceTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { entranceTick = 1 }
+    LaunchedEffect(showLockInApp) {
+        if (!showLockInApp) entranceTick++
+    }
+
+    // Edge rubber-banding for the pager (iOS overscroll feel).
+    val overscrollScope = rememberCoroutineScope()
+    val rubberBand = remember { RubberBandOverscrollEffect(overscrollScope) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenHeight = maxHeight
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val screenHeightPx = with(density) { screenHeight.toPx() }
+        // Panel travel distance: finger must cover ~55% of the screen
+        // height for a full open; projection decides the rest.
+        val ccTravelPx = screenHeightPx * 0.55f
+        val ccP = ccProgress.value
+        val homeBlurDp = launchProgress * launchBlurRadiusDp(perfTier) +
+            ccP * perfTier.blurRadiusDp * 0.85f
         Box(
             Modifier
                 .matchParentSize()
-                .blur((launchProgress * launchBlurRadiusDp(perfTier)).dp)
+                .blur(homeBlurDp.dp)
                 .graphicsLayer {
-                    // iOS feel: the whole home surface also pulls back
-                    // slightly (zoom-out) behind the opening window.
-                    val pullBack = 1f - launchProgress * 0.055f
+                    // Home pulls back behind an opening app (to 0.88
+                    // in the fluid style) and settles slightly under
+                    // the Control Center glass.
+                    val pullBack = 1f - launchProgress * launchPullBack -
+                        ccP * 0.03f
                     scaleX = pullBack
                     scaleY = pullBack
-                    alpha = 1f - launchProgress * 0.10f
+                    alpha = 1f - launchProgress * 0.08f - ccP * 0.05f
                 }
         ) {
         WallpaperBackground(Modifier.fillMaxSize())
         Column(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
+                flingBehavior = androidx.compose.foundation.pager.PagerDefaults
+                    .flingBehavior(
+                        state = pagerState,
+                        snapAnimationSpec = IosMotion.PageSettle
+                    ),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .overscroll(rubberBand)
             ) { page ->
+                // iOS page depth: neighbours sit slightly smaller and
+                // dimmer, easing to full as they centre.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val off = pagerState.getOffsetDistanceInPages(page)
+                            val a = off.absoluteValue.coerceIn(0f, 1f)
+                            val s = 1f - 0.045f * a
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.22f * a
+                            translationX = off * size.width * 0.05f
+                        }
+                ) {
                 if (page < appPages.size) {
                     AppPage(
                         pageApps = appPages[page],
@@ -1252,7 +1437,9 @@ fun HomeScreen(
                         onSelfClick = { showSettings = true },
                         editing = editingIcons,
                         onEnterEdit = { editingIcons = true },
-                        onExitEdit = { editingIcons = false }
+                        onExitEdit = { editingIcons = false },
+                        entranceTick = entranceTick,
+                        pageIndex = page
                     )
                 } else {
                     AppLibraryScreen(
@@ -1260,14 +1447,16 @@ fun HomeScreen(
                         cfg = iconCfg,
                         dynamicIslandUnlocked = dynamicIslandUnlocked,
                         updateAvailable = availableUpdate != null,
+                        active = pagerState.currentPage == libraryPageIndex,
                         onOpenSettings = { showSettings = true },
                         onIconLongPress = { menuApp = it }
                     )
                 }
+                }
             }
 
             if (pagerState.currentPage < libraryPageIndex) {
-                PageDots(count = appPages.size, current = pagerState.currentPage)
+                PageDots(count = appPages.size, pagerState = pagerState)
             } else {
                 Spacer(modifier = Modifier.height(19.dp))
             }
@@ -1277,7 +1466,12 @@ fun HomeScreen(
                 tier = perfTier,
                 screenHeight = screenHeight,
                 onClick = {
-                    scope.launch { pagerState.animateScrollToPage(libraryPageIndex) }
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            libraryPageIndex,
+                            animationSpec = IosMotion.PageSettle
+                        )
+                    }
                 }
             )
 
@@ -1296,32 +1490,96 @@ fun HomeScreen(
         }
         }
 
-        // Top-edge swipe opens the Control Center overlay.
-        if (!showControlCenter) {
+        // In-launcher corner island: rendered here only when the
+        // overlay window is not attached (permission missing), so the
+        // island exists on home either way and never doubles up.
+        if (dynamicIslandUnlocked && store.islandEnabled &&
+            !IslandState.windowAttached
+        ) {
+            val statusTopDp = with(density) {
+                androidx.compose.foundation.layout.WindowInsets.statusBars
+                    .getTop(density).toDp()
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(
+                        start = (10f + islandOffsetXDp).dp,
+                        top = statusTopDp + islandOffsetYDp.dp
+                    )
+            ) {
+                IslandPill()
+            }
+        }
+
+        // Top-edge swipe opens the Control Center, finger-tracked.
+        // The drag surface stays mounted while the finger is down so
+        // mounting the panel mid-drag never cancels the gesture.
+        if (!ccMounted || ccDragging) {
+            var dragAccum by remember { mutableStateOf(0f) }
+            val velocityTracker = remember {
+                androidx.compose.ui.input.pointer.util.VelocityTracker()
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(26.dp)
+                    .height(30.dp)
                     .pointerInput(Unit) {
-                        detectVerticalDragGestures { _, dragAmount ->
-                            if (dragAmount > 6f) showControlCenter = true
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                dragAccum = 0f
+                                velocityTracker.resetTracking()
+                                ccDragging = true
+                                ccMounted = true
+                                showControlCenter = true
+                            },
+                            onDragEnd = {
+                                ccDragging = false
+                                // Velocity projection decides: project
+                                // where the flick would coast to, then
+                                // spring there carrying the velocity.
+                                val v = velocityTracker.calculateVelocity().y
+                                val vProg = v / ccTravelPx
+                                val projected = ccProgress.value +
+                                    IosMotion.projectDistance(vProg)
+                                setCcOpen(projected > 0.45f, vProg)
+                            },
+                            onDragCancel = {
+                                ccDragging = false
+                                setCcOpen(ccProgress.value > 0.5f)
+                            }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(
+                                change.uptimeMillis, change.position
+                            )
+                            dragAccum += dragAmount
+                            val p = (dragAccum / ccTravelPx).coerceIn(0f, 1f)
+                            ccScope.launch { ccProgress.snapTo(p) }
                         }
                     }
             )
         }
 
-        AnimatedVisibility(
-            visible = showControlCenter,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut()
-        ) {
+        if (ccMounted) {
             ControlCenterPanel(
                 style = if (!glassEnabled) CcStyle.IOS18 else ccStyle,
                 glassEnabled = glassEnabled,
                 tier = perfTier,
                 screenHeight = screenHeight,
-                onClose = { showControlCenter = false },
+                progress = ccP,
+                onProgressDrag = { deltaProgress ->
+                    val p = (ccProgress.value + deltaProgress)
+                        .coerceIn(0f, 1f)
+                    ccScope.launch { ccProgress.snapTo(p) }
+                },
+                onRelease = { velocityProgressPerSec ->
+                    val projected = ccProgress.value +
+                        IosMotion.projectDistance(velocityProgressPerSec)
+                    setCcOpen(projected > 0.45f, velocityProgressPerSec)
+                },
+                onClose = { setCcOpen(false) },
                 onLockNow = { lockNow() }
             )
         }
@@ -1372,80 +1630,105 @@ private fun IconContextMenu(
     onOpenSettings: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(
+        // iOS sheet feel: springs in from 0.9 scale with the sheet
+        // spring, settles, stops.
+        val enter = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { enter.animateTo(1f, IosMotion.Sheet) }
+        val shape = RoundedCornerShape(24.dp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                // 0.7.0: the app's own sheets follow the same glass rule
-                // — glass plate when Liquid Glass is on, solid iOS 18
-                // sheet when it is off. NEVER grey-on-grey mud.
-                .background(
-                    if (glass) Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF2B3448).copy(alpha = 0.92f),
-                            Color(0xFF171D2B).copy(alpha = 0.94f)
-                        )
-                    ) else Brush.verticalGradient(
-                        listOf(Color(0xFFF2F2F7), Color(0xFFF2F2F7))
-                    )
-                )
-                .then(
-                    if (glass) {
-                        Modifier.border(
-                            1.dp, Color.White.copy(alpha = 0.35f),
-                            RoundedCornerShape(24.dp)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .graphicsLayer {
+                    val s = 0.9f + 0.1f * enter.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = enter.value
+                }
         ) {
-            AppIconImage(app = app, sizeDp = 64.dp, cfg = cfg)
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = app.label,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (glass) Color.White else Color.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            MenuRow("🖼  Ganti ikon dari galeri", glass, onChangeIcon)
-            if (hasCustom) {
-                MenuRow("↩  Reset ke ikon bawaan", glass, onResetIcon)
+            if (glass) {
+                ClockGlassSurface(
+                    shape = shape,
+                    modifier = Modifier.matchParentSize(),
+                    whiteTint = 0.10f,
+                    darkShade = 0.42f,
+                    shadowElevation = 18f
+                )
+            } else {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .shadow(12.dp, shape, clip = false)
+                        .clip(shape)
+                        .background(Color(0xFFF2F2F7))
+                )
             }
-            MenuRow("⚙  Pengaturan launcher", glass, onOpenSettings)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Batal",
-                fontSize = 15.sp,
-                color = Color(0xFF007AFF),
+            Column(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onDismiss() }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AppIconImage(app = app, sizeDp = 64.dp, cfg = cfg)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = app.label,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (glass) Color.White else Color.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                MenuRow("تغيير الأيقونة من المعرض", glass, onChangeIcon)
+                if (hasCustom) {
+                    MenuRow("رجوع للأيقونة الأصلية", glass, onResetIcon)
+                }
+                MenuRow("إعدادات اللانشر", glass, onOpenSettings)
+                Spacer(modifier = Modifier.height(8.dp))
+                val (cancelSource, cancelScale) = rememberPressInteraction(0.92f)
+                Text(
+                    text = "إلغاء",
+                    fontSize = 15.sp,
+                    color = Color(0xFF0A84FF),
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = cancelScale
+                            scaleY = cancelScale
+                        }
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(
+                            interactionSource = cancelSource,
+                            indication = null
+                        ) { onDismiss() }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun MenuRow(label: String, glass: Boolean, onClick: () -> Unit) {
+    val (pressSource, pressScale) = rememberPressInteraction(0.97f)
     Text(
         text = label,
         fontSize = 15.sp,
         color = if (glass) Color.White else Color(0xFF1C1C1E),
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (glass) Color.White.copy(alpha = 0.18f)
+                if (glass) Color.White.copy(alpha = 0.16f)
                 else Color.White
             )
-            .clickable { onClick() }
+            .clickable(
+                interactionSource = pressSource,
+                indication = null
+            ) { onClick() }
             .padding(horizontal = 14.dp, vertical = 13.dp)
     )
     Spacer(modifier = Modifier.height(8.dp))
