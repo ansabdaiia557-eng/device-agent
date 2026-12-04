@@ -250,6 +250,15 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("lock_on", false)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("lock_on", on).apply(); if (on) LockSetup.startService(this@MainActivity) else stopService(Intent(this@MainActivity, LockService::class.java)); Toast.makeText(this@MainActivity, if (on) "تم، اقفل الشاشة وافتحها" else "اتقفلت", Toast.LENGTH_SHORT).show() }
         }
+        val studyBtn = Button(this@MainActivity)
+        fun refreshStudy() {
+            val st = StudyTimer.session(this@MainActivity)
+            studyBtn.text = when {
+                st == null -> "ابدأ جلسة ${StudyTimer.duration(this@MainActivity)} دقيقة"
+                st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
+                else -> "خلصت الجلسة — اضغط للمسح"
+            }
+        }
         val wpPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(40))
@@ -293,15 +302,6 @@ class MainActivity : Activity() {
                     val next = when (StudyTimer.duration(this@MainActivity)) { 25 -> 45; 45 -> 60; else -> 25 }
                     StudyTimer.setDuration(this@MainActivity, next)
                     text = "مدة الجلسة: $next دقيقة (اضغط للتغيير)"
-                }
-            }
-            val studyBtn = Button(this@MainActivity)
-            fun refreshStudy() {
-                val st = StudyTimer.session(this@MainActivity)
-                studyBtn.text = when {
-                    st == null -> "ابدأ جلسة ${StudyTimer.duration(this@MainActivity)} دقيقة"
-                    st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
-                    else -> "خلصت الجلسة — اضغط للمسح"
                 }
             }
             studyBtn.setOnClickListener {
