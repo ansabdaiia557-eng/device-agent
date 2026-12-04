@@ -18,8 +18,14 @@ class MediaListener : NotificationListenerService() {
     companion object {
         @Volatile var inst: MediaListener? = null
         @Volatile var onChange: (() -> Unit)? = null
+        @Volatile var onZen: (() -> Unit)? = null
         fun dismiss(key: String) { try { inst?.cancelNotification(key) } catch (e: Throwable) {} }
     }
+    /** Do-not-disturb changed: the lock circle redraws. No polling, no extra service. */
+    override fun onInterruptionFilterChanged(interruptionFilter: Int) {
+        try { onZen?.invoke() } catch (e: Throwable) {}
+    }
+
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             h.removeCallbacks(sweep); h.postDelayed(sweep, 600)

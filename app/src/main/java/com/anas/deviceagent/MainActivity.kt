@@ -318,7 +318,7 @@ class MainActivity : Activity() {
             refreshStudy()
             addView(studyDurBtn); addView(studyBtn)
             addView(android.widget.CheckBox(this@MainActivity).apply {
-                text = "تظهر على شاشة القفل"
+                text = "الدايرة تظهر على شاشة القفل (المذاكرة والامتحان وعدم الإزعاج والنوم)"
                 isChecked = StudyTimer.onLock(this@MainActivity)
                 setOnCheckedChangeListener { _, on -> StudyTimer.setOnLock(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() }
             })
@@ -371,7 +371,46 @@ class MainActivity : Activity() {
                 }
             })
             refreshExams()
-            addView(TextView(this@MainActivity).apply { text = "الكبسولة بتفضّل الشحن، بعده جلسة المذاكرة لو شغالة، وبعدها عدّاد الامتحان. لو مفيش امتحانات جاية الكبسولة بتختفي."; textSize = 12f })
+            addView(TextView(this@MainActivity).apply { text = "الدايرة بتفضّل الشحن، بعده جلسة المذاكرة لو شغالة، بعدها جلسة خلصت، بعدها عدم الإزعاج، بعدها وضع النوم، وأخيرًا عدّاد الامتحان. لو مفيش حاجة، المكان بيفضل فاضي."; textSize = 12f })
+            addView(TextView(this@MainActivity).apply { text = "وضع النوم (هلال على شاشة القفل)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            fun fmtTime(m: Int): String {
+                val hh = m / 60; val mm = m % 60
+                val ap = if (hh < 12) "ص" else "م"
+                val h12 = when { hh == 0 -> 12; hh > 12 -> hh - 12; else -> hh }
+                return "%d:%02d %s".format(h12, mm, ap)
+            }
+            val sleepFrom = Button(this@MainActivity).apply {
+                text = "من: " + fmtTime(prefs.getInt("sleep_from", 22 * 60))
+                setOnClickListener {
+                    val cur = prefs.getInt("sleep_from", 22 * 60)
+                    android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
+                        prefs.edit().putInt("sleep_from", h * 60 + m).apply()
+                        text = "من: " + fmtTime(h * 60 + m)
+                        Toast.makeText(this@MainActivity, "تم", Toast.LENGTH_SHORT).show()
+                    }, cur / 60, cur % 60, false).show()
+                }
+            }
+            val sleepTo = Button(this@MainActivity).apply {
+                text = "لـ: " + fmtTime(prefs.getInt("sleep_to", 7 * 60))
+                setOnClickListener {
+                    val cur = prefs.getInt("sleep_to", 7 * 60)
+                    android.app.TimePickerDialog(this@MainActivity, { _, h, m ->
+                        prefs.edit().putInt("sleep_to", h * 60 + m).apply()
+                        text = "لـ: " + fmtTime(h * 60 + m)
+                        Toast.makeText(this@MainActivity, "تم", Toast.LENGTH_SHORT).show()
+                    }, cur / 60, cur % 60, false).show()
+                }
+            }
+            addView(android.widget.CheckBox(this@MainActivity).apply {
+                text = "وضع النوم مفعّل"
+                isChecked = prefs.getBoolean("sleep_on", false)
+                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("sleep_on", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() }
+            })
+            addView(LinearLayout(this@MainActivity).apply {
+                addView(sleepFrom, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(sleepTo, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+            addView(TextView(this@MainActivity).apply { text = "عدم الإزعاج بيتقري من النظام نفسه (زي ما بتفعّله من شريط الإعدادات)، وبيتحدّث فورًا طول ما قارئ الإشعارات شغال."; textSize = 12f })
             fun aodBar(label: String, key: String, def: Int) {
                 val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
                 addView(tv)
