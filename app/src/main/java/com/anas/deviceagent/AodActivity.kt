@@ -47,6 +47,12 @@ object AodPrefs {
     /** Manual mode: the screen stays black and still until a clean tap shows the
      *  Always-On content; messages never light it. Default on. */
     fun manual(c: Context) = p(c).getBoolean("aod_manual", true)
+    /** Deep sleep: after the timeout in black-waiting the AOD activity finishes
+     *  and releases keep-screen-on, so the display truly turns off and the
+     *  device can suspend. Wake is then power / double-tap / raise (system
+     *  gestures), which show the AOD content first. Default on. */
+    fun deepSleep(c: Context) = p(c).getBoolean("aod_deepsleep", true)
+    fun deepSleepMin(c: Context) = p(c).getInt("aod_deepsleep_min", 5)
     fun inSchedule(c: Context): Boolean {
         val start = p(c).getInt("aod_start", 7)
         val endRaw = p(c).getInt("aod_end", 0)
@@ -72,8 +78,47 @@ object AodState {
     @Volatile var showing = false
     @Volatile var cycleActive = false   // inside a screen-off cycle where AOD may show
     @Volatile var userOff = false       // user pressed power while AOD was showing
-    @Volatile var pocketNear = false
+    @Volatile var pocketNear = false    // mirror of guard.pocket for canShow checks
     @Volatile var waiting = false       // manual mode: black-waiting screen is up (content hidden)
+    /** Manual mode: the AOD finished itself (deep-sleep timeout or pocket) and
+     *  the display is truly off. The next SCREEN_ON (power / double-tap /
+     *  raise) shows the AOD content first instead of the lock screen. */
+    @Volatile var deepSleeping = false
+
+    /** Dual-sensor pocket guard (proximity + light). LockService feeds it
+     *  sensor readings and handles its events through [guardHook]. */
+    val guard = PocketGuard()
+    @Volatile var guardHook: ((PocketGuard.Event?) -> Unit)? = null
+
+    private fun stage(s: PocketGuard.Stage) {
+        val ev = guard.setStage(s, SystemClock.elapsedRealtime())
+        guardHook?.invoke(ev)
+    }
+
+    /** A clean tap revealed the content. */
+    fun onRevealed() = stage(PocketGuard.Stage.CONTENT)
+
+    /** Content returned to black-waiting (power press or idle timeout). */
+    fun stageWaiting() = stage(PocketGuard.Stage.WAITING)
+
+    /** The AOD activity is gone (any finish path): no stage is up. */
+    fun onAodGone() = stage(PocketGuard.Stage.NONE)
+
+    /** An accepted touch on the AOD (user present): extends the content
+     *  darkness timer and lets LockService reschedule guard ticks. */
+    fun onTouchAccepted() {
+        guard.onTouch(SystemClock.elapsedRealtime())
+        guardHook?.invoke(null)
+    }
+
+    /** Black-waiting timed out: finish so the display truly sleeps. The
+     *  SCREEN_OFF this causes is recognised by LockService via deepSleeping. */
+    fun onDeepSleepTimeout() {
+        deepSleeping = true
+        waiting = false
+        active = false
+        stage(PocketGuard.Stage.NONE)
+    }
 
     fun canShow(c: Context): Boolean =
         LockSetup.enabled(c) && AodPrefs.on(c) && AodPrefs.inSchedule(c) && !userOff &&
@@ -101,16 +146,20 @@ object AodState {
         try {
             active = true
             this.waiting = waiting
+            stage(if (waiting) PocketGuard.Stage.WAITING else PocketGuard.Stage.CONTENT)
             c.startActivity(
                 Intent(c, AodActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                     .putExtra("pulse", pulse)
                     .putExtra("waiting", waiting)
             )
-        } catch (e: Throwable) { active = false; this.waiting = false }
+        } catch (e: Throwable) { active = false; this.waiting = false; stage(PocketGuard.Stage.NONE) }
     }
 
-    fun finishIfShowing() { try { AodActivity.inst?.finish() } catch (e: Throwable) {} }
+    fun finishIfShowing() {
+        stage(PocketGuard.Stage.NONE)
+        try { AodActivity.inst?.finish() } catch (e: Throwable) {}
+    }
 
     /** Called by the notification listener when a notification is removed/read. */
     fun onChanged() { if (showing && !waiting) AodActivity.inst?.pulseFromService() }
@@ -131,7 +180,9 @@ object AodState {
             // showing it pulses as before; during black-waiting it is only noted,
             // so a tap a moment later can still run the runner for it.
             if (showing && !waiting) { AodActivity.inst?.pulseFromService(); return }
-            if (waiting) {
+            if (waiting || deepSleeping) {
+                // Noted only: the wake tap / wake gesture that reveals the
+                // content within 10s still runs the runner for it.
                 val now = System.currentTimeMillis()
                 if (key == lastWaitingKey && now - lastWaitingPostAt < 60_000) return
                 lastWaitingKey = key; lastWaitingPostAt = now
@@ -225,6 +276,7 @@ class AodActivity : Activity() {
     private var revealedAt = 0L
     private var ignoreGesture = false
     private var maxDisp = 0f
+    private var maxTouchMajorPx = 0f   // largest contact size seen in this gesture
     private val offRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { if (i?.action == Intent.ACTION_SCREEN_OFF) finish() }
     }
@@ -232,9 +284,78 @@ class AodActivity : Activity() {
      *  closes, so outside the schedule the screen sleeps for real. */
     private val scheduleEnd = Runnable {
         if (manual && !AodPrefs.inSchedule(this)) {
-            AodState.active = false; AodState.waiting = false; AodState.cycleActive = false
+            AodState.active = false; AodState.waiting = false; AodState.cycleActive = false; AodState.deepSleeping = false
             finish()
         }
+    }
+    /** Deep sleep: black-waiting keeps the display technically on (brightness
+     *  0, black pixels), which still costs scanout power and blocks suspend.
+     *  After the timeout the activity finishes and releases keep-screen-on so
+     *  the display truly turns off. Trade-off: a single tap only works during
+     *  black-waiting; in deep sleep the wake gesture is double-tap (system
+     *  screen-off gesture, if enabled) or the power button, and it shows the
+     *  AOD content first. */
+    private val deepSleepRun = Runnable {
+        if (manual && view.waiting && AodPrefs.deepSleep(this)) {
+            AodState.onDeepSleepTimeout()
+            finish()
+        }
+    }
+    private fun armDeepSleep() {
+        h.removeCallbacks(deepSleepRun)
+        if (!manual || !view.waiting || !AodPrefs.deepSleep(this)) return
+        h.postDelayed(deepSleepRun, AodPrefs.deepSleepMin(this) * 60_000L)
+    }
+    /** Content idle: the AOD content is a glance stage, not a persistent
+     *  display. After 60s without a touch it returns to black-waiting (and
+     *  then deep-sleeps), so a wake the user did not ask for — e.g. the
+     *  system's charging animation turning the screen on — cannot leave the
+     *  content glowing. Any accepted touch restarts the minute. */
+    private val contentIdleRun = Runnable {
+        if (manual && !view.waiting) backToWaiting()
+    }
+    private fun armContentIdle() {
+        h.removeCallbacks(contentIdleRun)
+        if (!manual || view.waiting) return
+        h.postDelayed(contentIdleRun, 60_000L)
+    }
+    /** Back to black-waiting from the content (power press or idle timeout). */
+    private fun backToWaiting() {
+        h.removeCallbacks(contentIdleRun)
+        h.removeCallbacks(dimBack)
+        view.enterWaiting()
+        AodState.waiting = true
+        AodState.stageWaiting()
+        revealedAt = 0L
+        window.attributes = window.attributes.also { it.screenBrightness = 0f }
+        armDeepSleep()
+        applyWaitingRefreshRate()
+    }
+    /** While black-waiting, ask for the panel's lowest refresh mode at the
+     *  current resolution. On a 60Hz-only panel (realme 7 Pro) this is a
+     *  harmless no-op; on multi-rate panels it cuts scanout cost. Restored
+     *  when the content shows. */
+    private fun applyWaitingRefreshRate() {
+        try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val disp = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
+            val cur = disp.mode
+            val min = disp.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .minByOrNull { it.refreshRate }
+            val lp = window.attributes
+            lp.preferredDisplayModeId = if (min != null && min.refreshRate < cur.refreshRate - 0.1f) min.modeId else 0
+            window.attributes = lp
+        } catch (e: Throwable) {}
+    }
+    private fun restoreRefreshRate() {
+        try {
+            val lp = window.attributes
+            if (lp.preferredDisplayModeId != 0) {
+                lp.preferredDisplayModeId = 0
+                window.attributes = lp
+            }
+        } catch (e: Throwable) {}
     }
 
     override fun onCreate(b: Bundle?) {
@@ -257,6 +378,10 @@ class AodActivity : Activity() {
         immersive()
         try { registerReceiver(offRx, IntentFilter(Intent.ACTION_SCREEN_OFF)) } catch (e: Throwable) {}
         if (manual) h.postDelayed(scheduleEnd, AodPrefs.msUntilScheduleEnd(this) + 1000)
+        if (manual && waiting) { armDeepSleep(); applyWaitingRefreshRate() }
+        // Content shown straight from a deep-sleep wake: the chain guard runs
+        // from the moment the content appears, exactly as after a tap reveal.
+        if (manual && !waiting) { revealedAt = System.currentTimeMillis(); armContentIdle() }
         if (!waiting && intent?.getBooleanExtra("pulse", false) == true) h.postDelayed({ view.pulse() }, 250)
     }
 
@@ -264,10 +389,7 @@ class AodActivity : Activity() {
         super.onNewIntent(i); setIntent(i)
         if (i?.getBooleanExtra("waiting", false) == true) {
             // Relaunched into black-waiting (power pressed on the content).
-            view.enterWaiting()
-            revealedAt = 0L
-            h.removeCallbacks(dimBack)
-            window.attributes = window.attributes.also { it.screenBrightness = 0f }
+            backToWaiting()
         } else if (i?.getBooleanExtra("pulse", false) == true) view.pulse()
     }
 
@@ -284,9 +406,11 @@ class AodActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
-        if (inst === this) inst = null
+        if (inst === this) { inst = null; AodState.onAodGone() }
         AodState.showing = false
         h.removeCallbacks(scheduleEnd)
+        h.removeCallbacks(deepSleepRun)
+        h.removeCallbacks(contentIdleRun)
         try { unregisterReceiver(offRx) } catch (e: Throwable) {}
         super.onDestroy()
     }
@@ -323,8 +447,12 @@ class AodActivity : Activity() {
 
     /** Manual mode: a clean tap on the black screen shows the Always-On content. */
     private fun reveal() {
+        h.removeCallbacks(deepSleepRun)
+        restoreRefreshRate()
         view.reveal()
         AodState.waiting = false
+        AodState.onRevealed()
+        armContentIdle()
         revealedAt = System.currentTimeMillis()
         window.attributes = window.attributes.also { it.screenBrightness = 0.02f }
         if (AodState.recentWaitingPost()) view.pulse()
@@ -343,26 +471,46 @@ class AodActivity : Activity() {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downT = System.currentTimeMillis(); maxDisp = 0f
-                // Chain guard: a touch that starts within 400ms of the content
-                // appearing can never carry through to the lock screen.
-                ignoreGesture = !view.waiting && revealedAt > 0 && downT < revealedAt + 400
+                maxTouchMajorPx = e.touchMajor
+                ignoreGesture = if (manual) {
+                    // Pocket guard: the moment proximity reads near (or pocket
+                    // is active) touches are dead, before any hysteresis ends.
+                    // Touch-size filter: fabric and palm contacts are far
+                    // larger than a fingertip and never count.
+                    // Chain guard: a touch starting within 700ms of the content
+                    // appearing can never carry through to the lock screen.
+                    AodState.guard.touchBlocked ||
+                        TouchFilter.isFabric(e.touchMajor, resources.displayMetrics.xdpi) ||
+                        (!view.waiting && revealedAt > 0 && downT < revealedAt + 700)
+                } else TouchFilter.isFabric(e.touchMajor, resources.displayMetrics.xdpi)
+                if (!ignoreGesture) { AodState.onTouchAccepted(); armContentIdle() }
             }
             MotionEvent.ACTION_POINTER_DOWN -> ignoreGesture = true   // multi-touch never counts
             MotionEvent.ACTION_MOVE -> {
+                if (e.touchMajor > maxTouchMajorPx) maxTouchMajorPx = e.touchMajor
+                if (TouchFilter.isFabric(e.touchMajor, resources.displayMetrics.xdpi)) ignoreGesture = true
                 val d = hypot(e.x - downX, e.y - downY)
                 if (d > maxDisp) maxDisp = d
             }
             MotionEvent.ACTION_UP -> {
+                if (e.touchMajor > maxTouchMajorPx) maxTouchMajorPx = e.touchMajor
+                // Proximity may have gone near mid-gesture (phone pocketed
+                // while fabric was already touching): drop the gesture too.
+                // The size verdict uses the largest contact seen in the whole
+                // gesture, including this final event.
+                if (AodState.guard.touchBlocked ||
+                    TouchFilter.isFabric(maxTouchMajorPx, resources.displayMetrics.xdpi)) ignoreGesture = true
                 if (!ignoreGesture) {
                     val dx = e.x - downX; val dy = e.y - downY
                     val dur = System.currentTimeMillis() - downT
                     val disp = maxOf(maxDisp, hypot(dx, dy))
                     if (manual) {
-                        // Only a clean short tap counts: single pointer, <=250ms,
-                        // minimal movement. Brushes, swipes and long presses on the
-                        // black screen are ignored, so an accidental touch cannot
-                        // open the phone or its notifications.
-                        val cleanTap = dur <= 250 && disp <= slop * 2f
+                        // Only a clean short tap counts: single pointer,
+                        // <=200ms, near-zero movement, fingertip-sized
+                        // contact. Brushes, swipes, long presses and fabric
+                        // contacts on the black screen are ignored, so an
+                        // accidental touch cannot open the phone.
+                        val cleanTap = dur <= 200 && disp <= slop * 1.2f
                         if (view.waiting) { if (cleanTap) reveal() }
                         else if (cleanTap || dy < -140f) wakeToLock()
                     } else {
