@@ -128,11 +128,14 @@ object StudyDraw {
     private val glyphS = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val tickPath = Path()
 
-    private val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.RIGHT }
-    private val subP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.NORMAL); textAlign = Paint.Align.RIGHT }
-    private val timeP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.LEFT }
-    private val leftP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlign = Paint.Align.LEFT }
-    private val centerP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.CENTER }
+    // Clear glass means no dark plate to lean on, so every label carries its own
+    // soft shadow: readable on a bright wallpaper, invisible on a dark one.
+    private val shadow = Color.argb(180, 0, 0, 0)
+    private val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.RIGHT; setShadowLayer(8f, 0f, 2f, shadow) }
+    private val subP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.NORMAL); textAlign = Paint.Align.RIGHT; setShadowLayer(6f, 0f, 1.5f, shadow) }
+    private val timeP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.LEFT; setShadowLayer(8f, 0f, 2f, shadow) }
+    private val leftP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlign = Paint.Align.LEFT; setShadowLayer(6f, 0f, 1.5f, shadow) }
+    private val centerP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.CENTER; setShadowLayer(5f, 0f, 1f, shadow) }
 
     private fun book(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
         val w = s * 0.60f
@@ -183,10 +186,9 @@ object StudyDraw {
     fun lockCapsule(c: Canvas, s: StudyTimer.Session, alpha: Int, blur: Bitmap?) {
         val r = LOCK_RECT
         val rad = 34f
-        LockGlass.draw(c, r, rad, alpha, blur, darkA = 120, border = true)
-        // Legibility: a touch more darkness inside the glass, never flat paint.
-        back.color = Color.argb((alpha * 0.30f).toInt().coerceIn(0, 255), 0, 0, 0)
-        c.drawRoundRect(r, rad, rad, back)
+        // Clear frosted glass: almost no dark tint, a little lift from white, and
+        // the contrast comes from the shadowed text rather than a plate.
+        LockGlass.draw(c, r, rad, alpha, blur, darkA = 10, extraWhite = 22, border = true)
 
         val cy = r.centerY()
         val ringR = 30f
@@ -198,7 +200,7 @@ object StudyDraw {
         titleP.alpha = (alpha * 0.96f).toInt()
         subP.textSize = 19f
         subP.color = Color.WHITE
-        subP.alpha = (alpha * 0.70f).toInt()
+        subP.alpha = (alpha * 0.88f).toInt()
         val textRight = r.right - 112f
 
         if (s.done) {
@@ -231,8 +233,43 @@ object StudyDraw {
         c.drawText(s.clock(), timeX, cy + 4f, timeP)
         leftP.textSize = 16f
         leftP.color = Color.WHITE
-        leftP.alpha = (alpha * 0.66f).toInt()
+        leftP.alpha = (alpha * 0.86f).toInt()
         c.drawText("متبقي", timeX + 1f, cy + 30f, leftP)
+    }
+
+    private fun calendar(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
+        val w = s * 0.88f
+        val h = s * 0.82f
+        val r = RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = s * 0.10f
+        p.strokeCap = Paint.Cap.ROUND
+        c.drawRoundRect(r, s * 0.17f, s * 0.17f, p)
+        c.drawLine(r.left + 1f, cy - h * 0.14f, r.right - 1f, cy - h * 0.14f, p)
+        c.drawLine(cx - w * 0.22f, r.top - s * 0.11f, cx - w * 0.22f, r.top + s * 0.07f, p)
+        c.drawLine(cx + w * 0.22f, r.top - s * 0.11f, cx + w * 0.22f, r.top + s * 0.07f, p)
+        p.style = Paint.Style.FILL
+    }
+
+    /** The exam countdown in the same capsule: same glass, same size, same slot. */
+    fun lockExam(c: Canvas, cd: Exams.Countdown, alpha: Int, blur: Bitmap?) {
+        val r = LOCK_RECT
+        LockGlass.draw(c, r, 34f, alpha, blur, darkA = 10, extraWhite = 22, border = true)
+        val cy = r.centerY()
+        glyphP.color = Color.WHITE
+        glyphP.alpha = (alpha * 0.94f).toInt()
+        calendar(c, r.right - 64f, cy, 30f, glyphP)
+
+        titleP.textSize = 27f
+        titleP.color = Color.WHITE
+        titleP.alpha = (alpha * 0.97f).toInt()
+        subP.textSize = 19f
+        subP.color = Color.WHITE
+        subP.alpha = (alpha * 0.88f).toInt()
+        subP.textAlign = Paint.Align.RIGHT
+        val textRight = r.right - 112f
+        c.drawText(cd.big(), textRight, cy - 4f, titleP)
+        c.drawText(cd.small(), textRight, cy + 26f, subP)
     }
 
     /** Always-On capsule: flat and dim, minutes only, redrawn by the minute tick. */
@@ -267,10 +304,18 @@ object StudyDraw {
     }
 }
 
+/** What the one capsule under the clock is showing. */
+private sealed class Slot {
+    class Session(val s: StudyTimer.Session) : Slot()
+    class Exam(val cd: Exams.Countdown) : Slot()
+}
+
 /**
- * The lock screen capsule. It owns one wakeup per visible second while the
- * lock screen is on and nothing at all when it is hidden, so the countdown
- * never costs anything on a dark screen.
+ * The lock screen capsule: one glass capsule, three states by priority -
+ * charging (drawn by the charging view, which owns the slot) over a running
+ * or just-finished study session over the exam countdown. It wakes once per
+ * second only while a countdown is on screen and every five seconds
+ * otherwise, and not at all when the lock screen is hidden.
  */
 class StudyCapsuleView(ctx: Context) : View(ctx) {
     /**
@@ -284,14 +329,31 @@ class StudyCapsuleView(ctx: Context) : View(ctx) {
     private var ticking = false
     private var shift = 0f
     private var shiftAnim: ValueAnimator? = null
+    private var lastKey = ""
+    private var lastMode = -1
     private val tick = object : Runnable {
         override fun run() {
             if (!ticking) return
-            slideTo(if ((slotMode?.invoke() ?: 0) == 1) StudyDraw.CHARGE_SHIFT else 0f)
-            invalidate(capsuleDirty())
+            val mode = slotMode?.invoke() ?: 0
+            slideTo(if (mode == 1) StudyDraw.CHARGE_SHIFT else 0f)
+            val running = StudyTimer.session(context)?.running == true
+            val key = slotKey(mode)
+            if (running) invalidate(capsuleDirty())
+            else if (key != lastKey || mode != lastMode) invalidate()
+            lastKey = key
+            lastMode = mode
             val now = System.currentTimeMillis()
-            h.postDelayed(this, 1000L - now % 1000L + 12L)
+            h.postDelayed(this, if (running) 1000L - now % 1000L + 12L else 5000L)
         }
+    }
+
+    /** Everything the capsule's content depends on, so a redraw happens only when it changes. */
+    private fun slotKey(mode: Int): String {
+        if (mode == 2 || !StudyTimer.onLock(context)) return "-"
+        val s = StudyTimer.session(context)
+        if (s != null) return if (s.done) "done|${s.minutes}" else "run"
+        val cd = Exams.next(context) ?: return "-"
+        return "${cd.days}|${cd.name}"
     }
 
     fun start() {
@@ -338,25 +400,31 @@ class StudyCapsuleView(ctx: Context) : View(ctx) {
         )
     }
 
-    private fun visibleSession(): StudyTimer.Session? {
+    private fun slotState(): Slot? {
         if ((slotMode?.invoke() ?: 0) == 2) return null
         if (!StudyTimer.onLock(context)) return null
-        return StudyTimer.session(context)
+        val s = StudyTimer.session(context)
+        if (s != null) return Slot.Session(s)
+        return Exams.next(context)?.let { Slot.Exam(it) }
     }
 
     override fun onDraw(c: Canvas) {
-        val s = visibleSession() ?: return
+        val st = slotState() ?: return
         c.save()
         LockDesign.apply(c, width, height)
         c.translate(0f, shift)
-        StudyDraw.lockCapsule(c, s, 255, LockAssets.glassPC ?: LockAssets.blurPC)
+        val blur = LockAssets.glassPC ?: LockAssets.blurPC
+        when (st) {
+            is Slot.Session -> StudyDraw.lockCapsule(c, st.s, 255, blur)
+            is Slot.Exam -> StudyDraw.lockExam(c, st.cd, 255, blur)
+        }
         c.restore()
     }
 
     /** True when a tap at view coordinates lands on the finished capsule's إغلاق. */
     fun closeHit(px: Float, py: Float): Boolean {
-        val s = visibleSession() ?: return false
-        if (!s.done) return false
+        val st = slotState() as? Slot.Session ?: return false
+        if (!st.s.done) return false
         val sc = LockDesign.scale(width, height)
         val dx = (px - (width - LockDesign.W * sc) / 2f) / sc
         val dy = (py - (height - LockDesign.H * sc) / 2f) / sc - shift

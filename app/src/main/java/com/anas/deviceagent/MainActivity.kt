@@ -10,10 +10,12 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.app.WallpaperManager
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import rikka.shizuku.Shizuku
@@ -326,6 +328,50 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, on -> StudyTimer.setOnAod(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم", Toast.LENGTH_SHORT).show() }
             })
             addView(TextView(this@MainActivity).apply { text = "الجلسة بتتحسب بالوقت الحقيقي، فلو قفلت الشاشة التايمر بيكمل لوحده. العدّاد مش بيشتغل غير والتايمر ظاهر، والشاشة الدائمة بتحدّثه مرة في الدقيقة."; textSize = 12f })
+            addView(TextView(this@MainActivity).apply { text = "الامتحانات (عدّاد في نفس الكبسولة تحت الساعة)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            val examBox = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            fun refreshExams() {
+                examBox.removeAllViews()
+                val list = Exams.all(this@MainActivity)
+                if (list.isEmpty()) {
+                    examBox.addView(TextView(this@MainActivity).apply { text = "مفيش امتحانات مضافة، الكبسولة بتفضل فاضية"; textSize = 13f })
+                }
+                list.forEachIndexed { i, e ->
+                    val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    row.addView(Button(this@MainActivity).apply {
+                        text = "حذف"; textSize = 11f
+                        setOnClickListener { Exams.remove(this@MainActivity, i); refreshExams() }
+                    })
+                    row.addView(TextView(this@MainActivity).apply {
+                        text = "${e.name} — ${e.day}/${e.month}/${e.year}"
+                        textSize = 14f
+                        setPadding(dp(10), 0, 0, 0)
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    examBox.addView(row)
+                }
+            }
+            addView(examBox)
+            addView(Button(this@MainActivity).apply {
+                text = "أضف امتحان"
+                setOnClickListener {
+                    val input = EditText(this@MainActivity).apply { hint = "اسم الامتحان" }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("اسم الامتحان")
+                        .setView(input)
+                        .setPositiveButton("التالي") { _, _ ->
+                            val name = input.text.toString().trim().ifBlank { "امتحان" }
+                            val cal = Calendar.getInstance()
+                            DatePickerDialog(this@MainActivity, { _, y, m, d ->
+                                Exams.add(this@MainActivity, name, y, m + 1, d)
+                                refreshExams()
+                            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                        }
+                        .setNegativeButton("إلغاء", null)
+                        .show()
+                }
+            })
+            refreshExams()
+            addView(TextView(this@MainActivity).apply { text = "الكبسولة بتفضّل الشحن، بعده جلسة المذاكرة لو شغالة، وبعدها عدّاد الامتحان. لو مفيش امتحانات جاية الكبسولة بتختفي."; textSize = 12f })
             fun aodBar(label: String, key: String, def: Int) {
                 val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
                 addView(tv)

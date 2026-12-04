@@ -233,15 +233,15 @@ class LockChargeView(ctx: Context) : View(ctx) {
     private val capCy = 887f; private val capH = 60f
     private val pctPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textSize = 80f; typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        textAlign = Paint.Align.CENTER; setShadowLayer(8f, 0f, 2f, Color.argb(110, 0, 0, 0))
+        textAlign = Paint.Align.CENTER; setShadowLayer(9f, 0f, 2f, Color.argb(160, 0, 0, 0))
     }
     private val linePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textSize = 30f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER; setShadowLayer(6f, 0f, 2f, Color.argb(110, 0, 0, 0))
+        textAlign = Paint.Align.CENTER; setShadowLayer(7f, 0f, 2f, Color.argb(160, 0, 0, 0))
     }
     private val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textSize = 31f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setShadowLayer(4f, 0f, 1f, Color.argb(110, 0, 0, 0))
+        setShadowLayer(6f, 0f, 1.5f, Color.argb(160, 0, 0, 0))
     }
 
     private fun capsuleText() = "$level% • " + if (level >= 100) "Full" else "Charging"
@@ -271,7 +271,8 @@ class LockChargeView(ctx: Context) : View(ctx) {
         // pop / dismiss scale about the card centre
         c.save()
         c.scale(popScale.value, popScale.value, card.centerX(), card.centerY())
-        LockGlass.draw(c, card, rad, (255f * master).toInt(), LockAssets.glassPC ?: LockAssets.blurPC, 46, border = false)
+        // Clear frosted glass, not a dark plate: the contrast lives in the text shadows.
+        LockGlass.draw(c, card, rad, (255f * master).toInt(), LockAssets.glassPC ?: LockAssets.blurPC, 10, 22, border = false)
         // ring morphs into the capsule's bolt
         val rcx = lerp(ringCx, cap.left + 39f, t)
         val rcy = lerp(ringCy, capCy, t)
