@@ -266,6 +266,17 @@ class MainActivity : Activity() {
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة اليدوية"; isChecked = prefs.getBoolean("aod_manual", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_manual", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
             addView(TextView(this@MainActivity).apply { text = "الشاشة تفضل سودا وما تنوّرش مع الرسايل؛ لمسة تعرض الشاشة الدائمة، ولمسة تانية تفتح شاشة القفل"; textSize = 12f })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "إطفاء تلقائي في الجيب"; isChecked = prefs.getBoolean("aod_pocket", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pocket", on).apply() } })
+            addView(TextView(this@MainActivity).apply { text = "بيحس بالجيب من حساس القرب والإضاءة مع بعض، فبيشتغل حتى لو حساس القرب ضعف بعد تغيير الشاشة، واللمسات الكبيرة زي القماش بتترفض"; textSize = 12f })
+            addView(android.widget.CheckBox(this@MainActivity).apply { text = "نوم عميق للشاشة السوداء"; isChecked = prefs.getBoolean("aod_deepsleep", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_deepsleep", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
+            addView(Button(this@MainActivity).apply {
+                text = "مدة النوم العميق: ${prefs.getInt("aod_deepsleep_min", 5)} دقائق"
+                setOnClickListener {
+                    val next = when (prefs.getInt("aod_deepsleep_min", 5)) { 1 -> 5; 5 -> 10; else -> 1 }
+                    prefs.edit().putInt("aod_deepsleep_min", next).apply()
+                    text = "مدة النوم العميق: $next دقائق"
+                }
+            })
+            addView(TextView(this@MainActivity).apply { text = "بعد المدة دي الشاشة بتطفي بجد لتوفير البطارية. الصحيان بالنقر المزدوج (فعّله من إعدادات النظام: أدوات الراحة ← الإيماءات والحركة ← إيماءات إيقاف الشاشة) أو زرار الباور، وبيظهر محتوى الشاشة الدائمة الأول"; textSize = 12f })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "تنبيه أخضر عند وصول إشعار"; isChecked = prefs.getBoolean("aod_pulse", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pulse", on).apply() } })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "أنميشن الشحن"; isChecked = prefs.getBoolean("charge_anim", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("charge_anim", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
             fun aodBar(label: String, key: String, def: Int) {
