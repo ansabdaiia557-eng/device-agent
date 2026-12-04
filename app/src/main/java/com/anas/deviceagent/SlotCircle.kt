@@ -146,11 +146,11 @@ object SlotDraw {
         c.drawCircle(cx, cy, rad, body)
         // darker inner shade at the bottom, the depth of the object
         shade.shader = LinearGradient(0f, cy - rad * 0.15f, 0f, cy + rad,
-            intArrayOf(Color.argb(0, 10, 30, 60), Color.argb(96, 10, 30, 60)), Shader.TileMode.CLAMP)
+            Color.argb(0, 10, 30, 60), Color.argb(96, 10, 30, 60), Shader.TileMode.CLAMP)
         c.drawCircle(cx, cy, rad, shade)
         // specular blob, top-left
         spec.shader = RadialGradient(cx - rad * 0.34f, cy - rad * 0.48f, rad * 0.62f,
-            intArrayOf(Color.argb(240, 255, 255, 255), Color.argb(0, 255, 255, 255)), Shader.TileMode.CLAMP)
+            Color.argb(240, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
         tmp.set(cx - rad * 0.74f, cy - rad * 0.88f, cx + rad * 0.14f, cy - rad * 0.14f)
         c.drawOval(tmp, spec)
         c.restore()
