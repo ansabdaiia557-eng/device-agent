@@ -240,13 +240,15 @@ class LockActivity : Activity(), SensorEventListener {
 
     private val startRun = Runnable {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (hidden && pm.isInteractive && hasWindowFocus() && stage.isAttachedToWindow) playEntrance()
+        // Re-check AodState.active at run time: a deep-sleep wake may have
+        // launched the AOD content after this entrance was scheduled.
+        if (hidden && !AodState.active && pm.isInteractive && hasWindowFocus() && stage.isAttachedToWindow) playEntrance()
     }
     /** Starts the sequence only when the screen is on AND this window has focus and has been drawn, plus a short settle delay. */
     private fun scheduleEntrance() {
         h.removeCallbacks(startRun)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (!pm.isInteractive || !hasWindowFocus()) return
+        if (!pm.isInteractive || !hasWindowFocus() || AodState.active) return
         stage.postOnAnimation { h.post(startRun) }
     }
 
@@ -585,65 +587,110 @@ class LockService : android.app.Service() {
         }
     }
     private var reg = false
-    private var proxOn = false
-    private val proxH = Handler(Looper.getMainLooper())
-    private var proxNearPending: Runnable? = null
-    private var proxFarPending: Runnable? = null
+    // Dual-sensor pocket guard (proximity + light, see PocketGuard). The
+    // proximity sensor sits behind the screen glass and can read "far" forever
+    // or flicker after a screen replacement; darkness is the second witness.
+    // Listeners run only during a screen-off cycle and are unregistered
+    // symmetrically. Both sensors report on change, and guard ticks are
+    // scheduled only at real deadlines, so the guard adds no periodic wakeups.
+    private var guardOn = false
+    private val guardH = Handler(Looper.getMainLooper())
+    private val guardTick = Runnable {
+        onGuardEvent(AodState.guard.onTick(android.os.SystemClock.elapsedRealtime()))
+    }
+    private fun scheduleGuardTick() {
+        guardH.removeCallbacks(guardTick)
+        if (!guardOn) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val d = AodState.guard.nextDeadline(now) ?: return
+        guardH.postDelayed(guardTick, (d - now).coerceAtLeast(1))
+    }
+    private fun onGuardEvent(ev: PocketGuard.Event?) {
+        when (ev) {
+            PocketGuard.Event.ENTER_POCKET -> {
+                // In the pocket the Always-On activity finishes, which
+                // releases keep-screen-on so the display sleeps for real.
+                AodState.pocketNear = true
+                AodState.waiting = false
+                if (AodPrefs.manual(this)) AodState.deepSleeping = true
+                AodState.finishIfShowing()
+            }
+            PocketGuard.Event.EXIT_POCKET -> {
+                AodState.pocketNear = false
+                AodState.deepSleeping = false
+                if (AodState.cycleActive && !AodState.showing) {
+                    // Manual mode returns to the black screen, never straight to content.
+                    if (AodPrefs.manual(this)) {
+                        if (AodState.canShowManual(this)) AodState.launch(this, false, true)
+                    } else if (AodState.canShow(this)) AodState.launch(this, false)
+                }
+            }
+            null -> {}
+        }
+        scheduleGuardTick()
+    }
     private val proxListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent?) {
             val v = e?.values?.firstOrNull() ?: return
             val near = v < (e.sensor?.maximumRange ?: 5f)
-            // Hysteresis: act only on a sustained reading, so sensor flicker cannot
-            // make the Always-On screen appear and vanish repeatedly.
-            if (near && !AodState.pocketNear) {
-                proxFarPending?.let { proxH.removeCallbacks(it) }; proxFarPending = null
-                if (proxNearPending == null) {
-                    // In the pocket the Always-On activity finishes, which releases
-                    // keep-screen-on so the display sleeps for real.
-                    val r = Runnable { proxNearPending = null; AodState.pocketNear = true; AodState.waiting = false; AodState.finishIfShowing() }
-                    proxNearPending = r; proxH.postDelayed(r, 1200)
-                }
-            } else if (!near && AodState.pocketNear) {
-                proxNearPending?.let { proxH.removeCallbacks(it) }; proxNearPending = null
-                if (proxFarPending == null) {
-                    val r = Runnable {
-                        proxFarPending = null; AodState.pocketNear = false
-                        if (AodState.cycleActive && !AodState.showing) {
-                            // Manual mode returns to the black screen, never straight to content.
-                            if (AodPrefs.manual(this@LockService)) {
-                                if (AodState.canShowManual(this@LockService)) AodState.launch(this@LockService, false, true)
-                            } else if (AodState.canShow(this@LockService)) AodState.launch(this@LockService, false)
-                        }
-                    }
-                    proxFarPending = r; proxH.postDelayed(r, 900)
-                }
-            } else {
-                proxNearPending?.let { proxH.removeCallbacks(it) }; proxNearPending = null
-                proxFarPending?.let { proxH.removeCallbacks(it) }; proxFarPending = null
-            }
+            onGuardEvent(AodState.guard.onProximity(near, android.os.SystemClock.elapsedRealtime()))
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
-    private fun startProximity() {
-        if (proxOn || !AodPrefs.pocket(this)) return
+    private val lightListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent?) {
+            val v = e?.values?.firstOrNull() ?: return
+            onGuardEvent(AodState.guard.onLight(v, android.os.SystemClock.elapsedRealtime()))
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+    private fun startGuard() {
+        if (guardOn || !AodPrefs.pocket(this)) return
         try {
             val sm = getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
-            val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) ?: return
-            sm.registerListener(proxListener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
-            proxOn = true
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)?.let {
+                sm.registerListener(proxListener, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+            }
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)?.let {
+                sm.registerListener(lightListener, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+            }
+            guardOn = true
+            scheduleGuardTick()
         } catch (e: Throwable) {}
     }
-    private fun stopProximity() {
-        if (!proxOn) return
-        try { (getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager).unregisterListener(proxListener) } catch (e: Throwable) {}
-        proxOn = false
+    private fun stopGuard() {
+        if (!guardOn) return
+        guardH.removeCallbacks(guardTick)
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+            sm.unregisterListener(proxListener)
+            sm.unregisterListener(lightListener)
+        } catch (e: Throwable) {}
+        guardOn = false
+        AodState.guard.reset()
+        AodState.pocketNear = false
     }
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             if (i?.action == Intent.ACTION_SCREEN_ON) {
                 if (AodState.active) return // the Always-On screen turned the display on itself
+                // Deep-sleep wake: the display was truly off and the user woke
+                // it (power / double-tap / raise all land here). The wake
+                // gesture replaces the first tap: show the AOD content first,
+                // a second clean tap goes to the lock screen.
+                if (AodPrefs.manual(this@LockService) && AodState.deepSleeping && AodState.cycleActive && LockSetup.enabled(this@LockService)) {
+                    AodState.deepSleeping = false
+                    AodState.guard.userWake(android.os.SystemClock.elapsedRealtime())
+                    AodState.pocketNear = false
+                    if (AodState.canShowManual(this@LockService)) {
+                        LockService.hideShield(0)
+                        AodState.launch(this@LockService, AodState.recentWaitingPost(), false)
+                        return
+                    }
+                }
+                AodState.deepSleeping = false
                 AodState.cycleActive = false; AodState.userOff = false
-                stopProximity()
+                stopGuard()
                 if (!LockSetup.enabled(this@LockService)) return
                 LockService.showShield(this@LockService)
                 LockService.armAutoOff()
@@ -660,16 +707,25 @@ class LockService : android.app.Service() {
                     val wasWaiting = AodState.waiting
                     val aodUp = AodState.showing || AodState.active
                     when {
+                        AodState.deepSleeping -> {
+                            // The AOD finished itself (deep-sleep timeout or
+                            // pocket): the display is going truly off. Stay in
+                            // the cycle; the next SCREEN_ON is a user wake.
+                            AodState.active = false; AodState.waiting = false; AodState.cycleActive = true
+                            startGuard()
+                            LockService.hideShield(0)
+                            LockSetup.show(this@LockService, true)
+                        }
                         AodState.pocketNear && !AodState.showing -> {
                             // The display slept after the pocket finish: stay in the
                             // cycle and wait for the pocket exit.
                             AodState.active = false; AodState.waiting = false; AodState.cycleActive = true
-                            startProximity()
+                            startGuard()
                             LockSetup.show(this@LockService, true)
                         }
                         wasWaiting && aodUp -> {
                             // Power pressed on the black screen: wake to the lock screen.
-                            AodState.waiting = false; AodState.active = false; AodState.cycleActive = false; AodState.userOff = false
+                            AodState.waiting = false; AodState.active = false; AodState.cycleActive = false; AodState.userOff = false; AodState.deepSleeping = false
                             AodState.finishIfShowing()
                             LockService.showShield(this@LockService); LockService.armAutoOff()
                             LockSetup.showWake(this@LockService)
@@ -677,15 +733,15 @@ class LockService : android.app.Service() {
                         aodUp -> {
                             // Power pressed on the Always-On content: back to black-waiting.
                             AodState.finishIfShowing()
-                            AodState.cycleActive = true; AodState.userOff = false
-                            startProximity()
+                            AodState.cycleActive = true; AodState.userOff = false; AodState.deepSleeping = false
+                            startGuard()
                             LockSetup.show(this@LockService, true)
                             if (AodState.canShowManual(this@LockService)) AodState.launch(this@LockService, false, true)
                             else { AodState.active = false; LockService.showShield(this@LockService) }
                         }
                         else -> {
                             // Fresh screen-off: enter black-waiting when allowed.
-                            AodState.cycleActive = true; AodState.userOff = false; startProximity()
+                            AodState.cycleActive = true; AodState.userOff = false; AodState.deepSleeping = false; startGuard()
                             val willWait = AodState.canShowManual(this@LockService)
                             if (!willWait) LockService.showShield(this@LockService) else LockService.hideShield(0)
                             LockSetup.show(this@LockService, true)
@@ -696,7 +752,7 @@ class LockService : android.app.Service() {
                 }
                 val aodWasShowing = AodState.active || AodState.showing
                 if (aodWasShowing) { AodState.userOff = true; AodState.active = false; AodState.cycleActive = false } // power pressed on the Always-On screen: stay truly off
-                else { AodState.cycleActive = true; AodState.userOff = false; startProximity() }
+                else { AodState.cycleActive = true; AodState.userOff = false; startGuard() }
                 val aodWillShow = !aodWasShowing && AodState.canShow(this@LockService)
                 if (!aodWillShow) LockService.showShield(this@LockService) else LockService.hideShield(0)
                 LockSetup.show(this@LockService, true)
@@ -713,13 +769,14 @@ class LockService : android.app.Service() {
             startForeground(77, n)
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
         if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
+        AodState.guardHook = { ev -> onGuardEvent(ev) }
         running = true
         Thread { LockAssets.load(this@LockService) }.start()
         LockSetup.applyLockWallpaper(this)
         if (Sh.granted()) Thread { try { Sh.exec(listOf("pm", "grant", packageName, "android.permission.READ_PHONE_STATE"), 6, 80) } catch (e: Throwable) {} }.start()
         return START_STICKY
     }
-    override fun onDestroy() { running = false; stopProximity(); if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }
+    override fun onDestroy() { running = false; stopGuard(); AodState.guardHook = null; if (reg) try { unregisterReceiver(rx) } catch (e: Throwable) {}; super.onDestroy() }
 }
 
 class LockBoot : BroadcastReceiver() {
