@@ -10,8 +10,8 @@ android {
         applicationId = "com.anas.deviceagent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 112
-        versionName = "0.88"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 113
+        versionName = "0." + (System.getenv("VERSION_CODE")?.toIntOrNull() ?: 113)
     }
     signingConfigs {
         create("fixed") {

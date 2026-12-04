@@ -35,6 +35,8 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun buildId(): String = LockSetup.buildId(this)
+
     private fun field(prefs: android.content.SharedPreferences, k: String, hint: String, secret: Boolean = false) =
         EditText(this).apply {
             this.hint = hint
@@ -266,7 +268,12 @@ class MainActivity : Activity() {
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة اليدوية"; isChecked = prefs.getBoolean("aod_manual", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_manual", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
             addView(TextView(this@MainActivity).apply { text = "الشاشة تفضل سودا وما تنوّرش مع الرسايل؛ لمسة تعرض الشاشة الدائمة، ولمسة تانية تفتح شاشة القفل"; textSize = 12f })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "إطفاء تلقائي في الجيب"; isChecked = prefs.getBoolean("aod_pocket", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pocket", on).apply() } })
-            addView(TextView(this@MainActivity).apply { text = "بيحس بالجيب من حساس القرب والإضاءة مع بعض، فبيشتغل حتى لو حساس القرب ضعف بعد تغيير الشاشة، واللمسات الكبيرة زي القماش بتترفض"; textSize = 12f })
+            addView(TextView(this@MainActivity).apply { text = "بيحس بالجيب من حساس القرب، والإضاءة بتأكد الإحساس. الظلمة لوحدها مش بتعتبر جيب، فالأوضة الضلمة مش بتنيم الشاشة، وأي لمسة أو صحيان بيرجّع الشاشة"; textSize = 12f })
+            addView(android.widget.CheckBox(this@MainActivity).apply {
+                text = "اعتبر الظلمة جيب (لما حساس القرب يكون بايظ): بيطفي الشاشة بعد دقيقتين ظلمة وهي سودا، وتلات دقايق والمحتوى ظاهر"
+                isChecked = prefs.getBoolean("aod_dark_fallback", false)
+                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_dark_fallback", on).apply(); Toast.makeText(this@MainActivity, "تم، يشتغل مع أول قفل", Toast.LENGTH_SHORT).show() }
+            })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "نوم عميق للشاشة السوداء"; isChecked = prefs.getBoolean("aod_deepsleep", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_deepsleep", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
             addView(Button(this@MainActivity).apply {
                 text = "مدة النوم العميق: ${prefs.getInt("aod_deepsleep_min", 5)} دقائق"
@@ -495,7 +502,7 @@ class MainActivity : Activity() {
             Sh.binderReady() -> "⚠️ Shizuku شغال بس مش مصرّح (دوس ربط Shizuku)"
             else -> "⚠️ شغّل Shizuku-Next الأول (بعد إعادة تشغيل الموبايل بيقف)"
         }
-        status.text = shz
+        status.text = shz + "\n" + "الإصدار " + buildId()
         stopBtn.isEnabled = Agent.running
         val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val lis = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)

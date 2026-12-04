@@ -44,6 +44,9 @@ object AodPrefs {
     fun on(c: Context) = p(c).getBoolean("aod_on", true)
     fun pocket(c: Context) = p(c).getBoolean("aod_pocket", true)
     fun pulse(c: Context) = p(c).getBoolean("aod_pulse", true)
+    /** Opt-in: a phone whose proximity sensor is dead may treat darkness as a
+     *  pocket. Off by default, so a dark room never sleeps the screen. */
+    fun darkFallback(c: Context) = p(c).getBoolean("aod_dark_fallback", false)
     /** Manual mode: the screen stays black and still until a clean tap shows the
      *  Always-On content; messages never light it. Default on. */
     fun manual(c: Context) = p(c).getBoolean("aod_manual", true)
@@ -472,6 +475,10 @@ class AodActivity : Activity() {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downT = System.currentTimeMillis(); maxDisp = 0f
                 maxTouchMajorPx = e.touchMajor
+                // Real contact with the screen is proof the phone is not in a
+                // pocket: release the pocket state before any blocking check,
+                // so a dark-room sleep can always be undone by a touch.
+                AodState.guard.presenceTouch(SystemClock.elapsedRealtime())
                 ignoreGesture = if (manual) {
                     // Pocket guard: the moment proximity reads near (or pocket
                     // is active) touches are dead, before any hysteresis ends.

@@ -37,11 +37,17 @@ object LockSetup {
         val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         c.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putString("lock_last", "$t $msg").apply()
     }
+    fun buildId(c: Context): String = try {
+        val pi = c.packageManager.getPackageInfo(c.packageName, 0)
+        @Suppress("DEPRECATION")
+        val vc = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        "${pi.versionName} · بنية $vc"
+    } catch (e: Throwable) { "?" }
     fun status(c: Context): String {
         val p = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         fun yn(b: Boolean) = if (b) "✅" else "❌"
         val ov = try { android.provider.Settings.canDrawOverlays(c) } catch (e: Throwable) { false }
-        return "قارئ الإشعارات: ${yn(MediaListener.inst != null)}\nShizuku: ${yn(Sh.granted())}\nالظهور فوق التطبيقات: ${yn(ov)}\nخدمة القفل شغالة: ${yn(LockService.running)}\nالتفعيل: ${yn(p.getBoolean("lock_on", false))}\nآخر إطفاء شاشة: ${p.getString("lock_last", "لسه محصلش")}"
+        return "الإصدار: ${buildId(c)}\nقارئ الإشعارات: ${yn(MediaListener.inst != null)}\nShizuku: ${yn(Sh.granted())}\nالظهور فوق التطبيقات: ${yn(ov)}\nخدمة القفل شغالة: ${yn(LockService.running)}\nالتفعيل: ${yn(p.getBoolean("lock_on", false))}\nآخر إطفاء شاشة: ${p.getString("lock_last", "لسه محصلش")}"
     }
     fun startService(c: Context) {
         try { val i = Intent(c, LockService::class.java); if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Throwable) { log(c, "service start failed: ${e.javaClass.simpleName}") }
@@ -645,6 +651,9 @@ class LockService : android.app.Service() {
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
     private fun startGuard() {
+        // Opt-in darkness fallback (off by default): applied on every screen-off
+        // so a change in settings takes effect on the next lock.
+        AodState.guard.darknessFallback = AodPrefs.darkFallback(this)
         if (guardOn || !AodPrefs.pocket(this)) return
         try {
             val sm = getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
@@ -674,6 +683,10 @@ class LockService : android.app.Service() {
         override fun onReceive(c: Context?, i: Intent?) {
             if (i?.action == Intent.ACTION_SCREEN_ON) {
                 if (AodState.active) return // the Always-On screen turned the display on itself
+                // A real user wake (power / double-tap / raise) always releases the
+                // pocket state, whatever the sensors say, so a pocket entered in a
+                // dark room can never leave the Always-On screen stuck asleep.
+                AodState.guard.userWake(android.os.SystemClock.elapsedRealtime())
                 // Deep-sleep wake: the display was truly off and the user woke
                 // it (power / double-tap / raise all land here). The wake
                 // gesture replaces the first tap: show the AOD content first,
@@ -770,6 +783,7 @@ class LockService : android.app.Service() {
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
         if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
         AodState.guardHook = { ev -> onGuardEvent(ev) }
+        AodState.guard.darknessFallback = AodPrefs.darkFallback(this@LockService)
         running = true
         Thread { LockAssets.load(this@LockService) }.start()
         LockSetup.applyLockWallpaper(this)

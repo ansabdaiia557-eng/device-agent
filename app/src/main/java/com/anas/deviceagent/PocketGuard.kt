@@ -10,21 +10,23 @@ package com.anas.deviceagent
  * screen replacement it can read "far" forever or flicker, so proximity alone
  * cannot be trusted. The light sensor is the second witness: a pocket is dark.
  *
- * Pocket entry (any of):
+ * Pocket entry (both proximity-corroborated):
  *  - proximity near sustained 1200ms (healthy sensor, the classic path)
  *  - darkness (<3 lux) sustained 1500ms AND proximity near seen within 10s
  *    (flickery proximity + dark = pocket)
- *  - darkness sustained 5000ms while the black-waiting screen is up
- *    (proximity fully dead; finishes to deep sleep — wake still works via
- *    power/double-tap, and a clean tap inside the 5s window still reveals,
- *    so a dark room keeps working)
- *  - darkness sustained 20000ms while AOD content shows with no touch
- *    (content left glowing in a dark pocket or bag)
+ *
+ * Darkness alone NEVER enters the pocket state. A dim or dark room where he
+ * is actually looking at the screen must not put it to sleep, so a phone
+ * whose proximity sensor is dead needs the explicit opt-in
+ * [darknessFallback] (pref aod_dark_fallback, off by default), and even then
+ * the windows are long: 120s of darkness in black-waiting, 180s of darkness
+ * with AOD content and no touch.
  *
  * Pocket exit: proximity far sustained 2000ms AND (light > 10 lux OR no light
- * sensor). Darkness therefore never lets the guard exit while the phone is
- * still in a dark pocket; a user wake (power / double-tap / raise) clears
- * pocket explicitly via userWake().
+ * sensor). A real user wake (power / double-tap / raise) clears pocket via
+ * userWake(), and any real contact with the screen clears it via
+ * presenceTouch(), so a pocket entered in the dark can never leave the AOD
+ * stuck asleep.
  *
  * rawNear is the unfiltered proximity reading: touches are blocked the moment
  * it is true, before the 1200ms hysteresis completes. Light alone never
@@ -42,9 +44,16 @@ class PocketGuard {
         const val BRIGHT_LUX = 10f
         const val DARK_SUSTAIN_MS = 1500L
         const val PROX_RECENT_MS = 10000L
-        const val DARK_LONG_MS = 5000L
-        const val DARK_CONTENT_MS = 20000L
+        /** Opt-in only (aod_dark_fallback, default off): a phone with a dead
+         *  proximity sensor may treat sustained darkness as a pocket. Long
+         *  windows keep a dark room he is using from ever reaching them. */
+        const val DARK_FALLBACK_WAITING_MS = 120_000L
+        const val DARK_FALLBACK_CONTENT_MS = 180_000L
     }
+
+    /** Set from prefs by LockService. False means darkness alone can never
+     *  enter the pocket state. */
+    var darknessFallback = false
 
     var pocket = false
         private set
@@ -107,6 +116,18 @@ class PocketGuard {
     @Synchronized
     fun onTick(now: Long): Event? = evaluate(now)
 
+    /** Any real contact with the screen proves the phone is not in a pocket.
+     *  Releases the pocket state whatever the sensors say, so an AOD that went
+     *  to sleep in the dark always comes back on the next touch. */
+    @Synchronized
+    fun presenceTouch(now: Long) {
+        lastTouchAt = now
+        if (!pocket) return
+        pocket = false
+        proxFarSince = if (!proxNear) now else -1L
+        darkSince = if (lux != null && lux!! < DARK_LUX) now else -1L
+    }
+
     /** The user woke the phone (power / double-tap / raise): they are present.
      *  Clears pocket and restarts the sustained timers from now, so a phone
      *  put straight back in a pocket re-enters pocket normally. */
@@ -149,8 +170,10 @@ class PocketGuard {
             if (dark) {
                 val proxRecent = proxNear || (lastProxNearAt >= 0 && now - lastProxNearAt <= PROX_RECENT_MS)
                 if (proxRecent) cand(darkSince + DARK_SUSTAIN_MS)
-                if (stage == Stage.WAITING) cand(maxOf(darkSince, stageSince) + DARK_LONG_MS)
-                if (stage == Stage.CONTENT) cand(maxOf(darkSince, stageSince, lastTouchAt) + DARK_CONTENT_MS)
+                if (darknessFallback) {
+                    if (stage == Stage.WAITING) cand(maxOf(darkSince, stageSince) + DARK_FALLBACK_WAITING_MS)
+                    if (stage == Stage.CONTENT) cand(maxOf(darkSince, stageSince, lastTouchAt) + DARK_FALLBACK_CONTENT_MS)
+                }
             }
         } else {
             if (!proxNear && proxFarSince >= 0) cand(proxFarSince + FAR_SUSTAIN_MS)
@@ -164,9 +187,11 @@ class PocketGuard {
             val dark = lux != null && lux!! < DARK_LUX && darkSince >= 0
             val proxRecent = proxNear || (lastProxNearAt >= 0 && now - lastProxNearAt <= PROX_RECENT_MS)
             val darkPocket = dark && now - darkSince >= DARK_SUSTAIN_MS && proxRecent
-            val darkLong = dark && stage == Stage.WAITING && now - maxOf(darkSince, stageSince) >= DARK_LONG_MS
-            val darkContent = dark && stage == Stage.CONTENT && now - maxOf(darkSince, stageSince, lastTouchAt) >= DARK_CONTENT_MS
-            if (proxSustained || darkPocket || darkLong || darkContent) {
+            val fallbackLong = darknessFallback && dark && stage == Stage.WAITING &&
+                now - maxOf(darkSince, stageSince) >= DARK_FALLBACK_WAITING_MS
+            val fallbackContent = darknessFallback && dark && stage == Stage.CONTENT &&
+                now - maxOf(darkSince, stageSince, lastTouchAt) >= DARK_FALLBACK_CONTENT_MS
+            if (proxSustained || darkPocket || fallbackLong || fallbackContent) {
                 pocket = true
                 // Darkness-only entries happen with proximity already far (no
                 // near->far edge ever fired). Start the far-sustain clock at
