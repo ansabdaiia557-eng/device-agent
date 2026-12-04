@@ -286,6 +286,46 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "بعد المدة دي الشاشة بتطفي بجد لتوفير البطارية. الصحيان بالنقر المزدوج (فعّله من إعدادات النظام: أدوات الراحة ← الإيماءات والحركة ← إيماءات إيقاف الشاشة) أو زرار الباور، وبيظهر محتوى الشاشة الدائمة الأول"; textSize = 12f })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "تنبيه أخضر عند وصول إشعار"; isChecked = prefs.getBoolean("aod_pulse", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_pulse", on).apply() } })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "أنميشن الشحن"; isChecked = prefs.getBoolean("charge_anim", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("charge_anim", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
+            addView(TextView(this@MainActivity).apply { text = "تايمر المذاكرة (شاشة القفل + الشاشة الدائمة)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
+            val studyDurBtn = Button(this@MainActivity).apply {
+                text = "مدة الجلسة: ${StudyTimer.duration(this@MainActivity)} دقيقة (اضغط للتغيير)"
+                setOnClickListener {
+                    val next = when (StudyTimer.duration(this@MainActivity)) { 25 -> 45; 45 -> 60; else -> 25 }
+                    StudyTimer.setDuration(this@MainActivity, next)
+                    text = "مدة الجلسة: $next دقيقة (اضغط للتغيير)"
+                }
+            }
+            val studyBtn = Button(this@MainActivity)
+            fun refreshStudy() {
+                val st = StudyTimer.session(this@MainActivity)
+                studyBtn.text = when {
+                    st == null -> "ابدأ جلسة ${StudyTimer.duration(this@MainActivity)} دقيقة"
+                    st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
+                    else -> "خلصت الجلسة — اضغط للمسح"
+                }
+            }
+            studyBtn.setOnClickListener {
+                val st = StudyTimer.session(this@MainActivity)
+                when {
+                    st == null -> StudyTimer.start(this@MainActivity, StudyTimer.duration(this@MainActivity))
+                    st.running -> StudyTimer.cancel(this@MainActivity)
+                    else -> StudyTimer.dismissDone(this@MainActivity)
+                }
+                refreshStudy()
+            }
+            refreshStudy()
+            addView(studyDurBtn); addView(studyBtn)
+            addView(android.widget.CheckBox(this@MainActivity).apply {
+                text = "تظهر على شاشة القفل"
+                isChecked = StudyTimer.onLock(this@MainActivity)
+                setOnCheckedChangeListener { _, on -> StudyTimer.setOnLock(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() }
+            })
+            addView(android.widget.CheckBox(this@MainActivity).apply {
+                text = "تظهر على الشاشة الدائمة (بالدقايق)"
+                isChecked = StudyTimer.onAod(this@MainActivity)
+                setOnCheckedChangeListener { _, on -> StudyTimer.setOnAod(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم", Toast.LENGTH_SHORT).show() }
+            })
+            addView(TextView(this@MainActivity).apply { text = "الجلسة بتتحسب بالوقت الحقيقي، فلو قفلت الشاشة التايمر بيكمل لوحده. العدّاد مش بيشتغل غير والتايمر ظاهر، والشاشة الدائمة بتحدّثه مرة في الدقيقة."; textSize = 12f })
             fun aodBar(label: String, key: String, def: Int) {
                 val tv = TextView(this@MainActivity).apply { text = "$label: ${prefs.getInt(key, def)}"; textSize = 13f }
                 addView(tv)
@@ -388,6 +428,7 @@ class MainActivity : Activity() {
             agentPanel.visibility = if (i == 0) View.VISIBLE else View.GONE
             termPanel.visibility = if (i == 1) View.VISIBLE else View.GONE
             wpScroll.visibility = if (i == 2) View.VISIBLE else View.GONE
+            if (i == 2) refreshStudy()
             refresh()
         }
         fun tab(label: String, i: Int) = Button(this).apply { text = label; setOnClickListener { show(i) } }

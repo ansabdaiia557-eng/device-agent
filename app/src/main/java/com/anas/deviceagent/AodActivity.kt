@@ -697,6 +697,9 @@ class AodView(ctx: Context) : View(ctx) {
         drawClock(c, cal)
         drawRings(c, cal)
         drawIcons(c)
+        // Study timer: drawn from the once-a-minute tick that already drives this
+        // screen, so it costs nothing extra and never holds the display awake.
+        if (StudyTimer.onAod(context)) StudyTimer.session(context)?.let { StudyDraw.aodCapsule(c, it, 205) }
         if (charging) drawCharging(c) else drawBatteryLine(c)
         if (runT >= 0f) drawRunner(c)
         c.restore()

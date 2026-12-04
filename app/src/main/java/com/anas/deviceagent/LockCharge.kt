@@ -188,6 +188,20 @@ class LockChargeView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /**
+     * Who owns the timer slot under the clock right now: 0 nobody, 1 the settled
+     * charging capsule, 2 the charging pop (big card / settle / dismiss) that
+     * shows first and then folds away.
+     */
+    fun slotMode(): Int {
+        if (!shown || phase == Phase.HIDDEN || fade.value <= 0.05f) return 0
+        return when (phase) {
+            Phase.BIG, Phase.SETTLE, Phase.DISMISS -> 2
+            Phase.CAPSULE -> 1
+            else -> 0
+        }
+    }
+
     /** Lock screen hidden (screen off / unlocking): stop everything, draw nothing. */
     fun onHide() {
         shown = false

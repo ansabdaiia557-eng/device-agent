@@ -140,6 +140,7 @@ class LockActivity : Activity(), SensorEventListener {
     private lateinit var dateV: LockClockView
     private lateinit var batV: LockBatteryView
     private lateinit var chargeV: LockChargeView
+    private lateinit var studyV: StudyCapsuleView
     private lateinit var musicV: LockMusicView
     private var hitMusic = 0
     private var musicMode = 0
@@ -191,6 +192,7 @@ class LockActivity : Activity(), SensorEventListener {
         figure = LockFigureView(this).also { stage.addView(it) }
         stage.addView(dateV)
         batV = LockBatteryView(this).also { stage.addView(it) }
+        studyV = StudyCapsuleView(this).also { stage.addView(it); it.slotMode = { if (this::chargeV.isInitialized) chargeV.slotMode() else 0 } }
         dim = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
         stage.addView(dim)
         cards = LockCardsView(this).also { stage.addView(it) }
@@ -239,7 +241,7 @@ class LockActivity : Activity(), SensorEventListener {
     @Deprecated("no back") override fun onBackPressed() {}
 
     private fun resetStage() {
-        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV, chargeV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
+        for (v in listOf<View>(photoV, clock, dateV, batV, figure, cards, musicV, chargeV, studyV)) { v.animate().cancel(); v.animate().setStartDelay(0) }; entOff = 0f; dateV.translationY = 0f; photoV.alpha = 1f; figure.alpha = 1f; stage.animate().cancel(); stage.translationY = 0f; stage.alpha = 1f; stage.scaleX = 1f; stage.scaleY = 1f
         unlockSpring.snap(0f)
         cards.resetStates(); applyExpand(0f); unlocking = false
     }
@@ -261,7 +263,7 @@ class LockActivity : Activity(), SensorEventListener {
     private fun setHidden() {
         h.removeCallbacks(startRun)
         hidden = true; resetStage()
-        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); chargeV.onHide(); chargeV.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f
+        cards.alpha = 0f; musicV.alpha = 0f; musicV.open = 0f; musicV.stop(); batV.stop(); chargeV.onHide(); chargeV.alpha = 0f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; photoV.alpha = 1f; figure.alpha = 1f; studyV.alpha = 0f; studyV.stop()
     }
 
     private fun layers(on: Boolean) {
@@ -274,8 +276,8 @@ class LockActivity : Activity(), SensorEventListener {
         hidden = false; resetStage()
         val dp = resources.displayMetrics.density
         layers(true)
-        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f; chargeV.alpha = 0f
-        musicV.start(); batV.start(); chargeV.onShow()
+        photoV.alpha = 1f; figure.alpha = 1f; clock.alpha = 0f; dateV.alpha = 0f; batV.alpha = 0f; cards.alpha = 0f; musicV.alpha = 0f; chargeV.alpha = 0f; studyV.alpha = 0f
+        musicV.start(); batV.start(); chargeV.onShow(); studyV.start()
         LockService.hideShield(40)
         entOff = 36f * dp; clock.translationY = py + entOff
         dateV.translationY = 16f * dp
@@ -288,6 +290,7 @@ class LockActivity : Activity(), SensorEventListener {
         dateV.animate().alpha(1f).translationY(0f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         batV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         chargeV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
+        studyV.animate().alpha(1f).setStartDelay(135).setDuration(300).setInterpolator(ease).start()
         musicV.animate().alpha(1f).setStartDelay(330).setDuration(300).setInterpolator(ease).start()
         cards.alpha = 1f
         cards.playEntrance()
@@ -298,10 +301,10 @@ class LockActivity : Activity(), SensorEventListener {
     private var sm: SensorManager? = null
     override fun onResume() {
         super.onResume()
-        if (hidden) scheduleEntrance()
+        if (hidden) scheduleEntrance() else studyV.start()
         try { sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager; sm?.registerListener(this, sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI) } catch (e: Throwable) {}
     }
-    override fun onPause() { super.onPause(); musicV.stop(); batV.stop(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
+    override fun onPause() { super.onPause(); musicV.stop(); batV.stop(); studyV.stop(); try { sm?.unregisterListener(this) } catch (e: Throwable) {} }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         val dp = resources.displayMetrics.density
@@ -485,6 +488,8 @@ class LockActivity : Activity(), SensorEventListener {
     }
 
     private fun tap() {
+        // إغلاق on a finished session: closes the capsule, nothing else on the lock screen moves.
+        if (cards.expandValue() <= 0.5f && studyV.closeHit(downX, downY)) { StudyTimer.dismissDone(this); studyV.invalidate(); return }
         if (hitMusic != 0) { when (hitMusic) { 1 -> musicV.playPause(); 2 -> musicV.next(); else -> animMusic(true) }; hitMusic = 0; return }
         when (val ht = hit) {
             is LockCardsView.Hit.Torch -> toggleTorch()
