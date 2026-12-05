@@ -35,7 +35,7 @@ object Agent {
     }
 
     private const val SYSTEM = """You control an Android phone for the user. Reply with ONE JSON object only:
-{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|photo|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
+{"thought": "short", "parts": 1, "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|photo|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
 PREFER "shell": it runs invisibly in the background as the Android shell user (screen does not move). Put one command in "command" (no pipes, no redirects, no && or ;). Examples:
 - airplane mode: cmd connectivity airplane-mode enable|disable
 - Wi-Fi: svc wifi enable|disable   (if that fails: cmd wifi set-wifi-enabled enabled|disabled)
@@ -86,6 +86,7 @@ Music: action "now_playing" returns the current track info (title/artist/state/a
 Installed apps: action "list_apps" with optional "filter" (app name or package part, Arabic or English) lists "App name → package.id" lines. Use it when the user asks for installed apps or a package name.
 Actions: shell ("command"), script ("commands"), set_wallpaper, now_playing, done ("message" = short result for the user), fail ("message" = why).
 Rules: Never enter passwords or payment details, never send money or messages unless the goal says so. Answer "message" in the user's language. Be efficient, few steps.
+STOPPING: "parts" is how many separate things the user asked for in this message (1 if it is one thing). When the last part is done, stop: no extra actions, nothing he did not ask for, no "while I am here". Do not keep working after the request is finished.
 MULTI-PART GOALS: the user often asks for several things in one message, e.g. "close the floating notifications, add the chemistry exam on 6 January, and change the wallpaper to the moon". Do all of it inside this one task, one action per step, in the order asked: after each step take the next unfinished part. Never answer that several requests cannot be done in one response, and never ask the user to send them one by one. When every part is done, answer "done" with a message that lists what happened for each part in one short line per part. Stop early only when the app asks for a confirmation, or when a part is genuinely impossible after trying it.
 The user's message may also be a single short command; then one step is enough."""
 
@@ -132,6 +133,21 @@ The user's message may also be a single short command; then one step is enough."
 
     private fun teardown() {}
 
+    /**
+     * How many separate things he asked for, when the model does not say. Counts the
+     * usual joiners in his own message; one thing stays one.
+     */
+    private fun guessParts(goal: String): Int {
+        val g = " " + goal.replace("\n", " ").replace("،", " , ").replace("؟", " ") + " "
+        var n = 1
+        if (g.contains(" , ")) n += g.split(" , ").count { it.isNotBlank() } - 1
+        val waw = Regex("(^|[\\s])و(?=[\\u0621-\\u064A])").findAll(g).count()
+        if (waw > 0) n += waw
+        if (g.contains(" وبعدين ") || g.contains(" بعدين ") || g.contains(" ثم ")) n += 1
+        if (g.contains(" and ")) n += g.split(" and ").count { it.isNotBlank() } - 1
+        return n.coerceIn(1, 8)
+    }
+
     /** The provider stayed busy through every allowed retry: the run stops instead of stepping on. */
     private class ProviderBusy(val why: String) : Exception(why)
 
@@ -170,6 +186,9 @@ The user's message may also be a single short command; then one step is enough."
         throw ProviderBusy(last.ifBlank { "provider did not answer" })
     }
 
+    private var planParts = 1
+    private var partsDone = 0
+    private val doneList = ArrayList<String>()
     private var providerFails = 0
     private var repeatSig = ""
     private var repeatCount = 0
@@ -383,6 +402,9 @@ The user's message may also be a single short command; then one step is enough."
     fun canUndo(): Boolean = runSnapshot != null
 
     private fun beginRun() {
+        planParts = 1
+        partsDone = 0
+        synchronized(doneList) { doneList.clear() }
         providerFails = 0
         repeatSig = ""
         repeatCount = 0
@@ -462,6 +484,21 @@ The user's message may also be a single short command; then one step is enough."
             if (sig == repeatSig) repeatCount++ else { repeatSig = sig; repeatCount = 1 }
             if (repeatCount > 2 || (repeatCount == 2 && lastResult.startsWith("error"))) {
                 say("🛑 نفس الخطوة اتكررت من غير نتيجة · وقفت. مغيرتش حاجة.")
+                return
+            }
+            if (j.has("parts")) {
+                val n = j.optInt("parts", planParts)
+                if (n in 1..8) planParts = n
+            } else if (partsDone == 0 && synchronized(doneList) { doneList.isEmpty() }) {
+                // No count from the model: read it off his own message so the run still
+                // ends when the things he asked for are done.
+                planParts = guessParts(currentGoal)
+            }
+            // Every requested part is done: the run ends here, whatever the model wants next.
+            if (partsDone >= planParts && partsDone > 0) {
+                val did = synchronized(doneList) { doneList.toList() }
+                say("✅ خلصت اللي طلبته (" + partsDone + "/" + planParts + ")" +
+                    if (did.isEmpty()) "" else ": " + did.joinToString(" · ").take(400))
                 return
             }
             if (action == "done") { say("✅ " + j.optString("message", "تم")); return }
@@ -573,6 +610,12 @@ The user's message may also be a single short command; then one step is enough."
                 desc = "shell `${j.optString("command")}`"
             }
             lastResult = result
+            val readOnly = action == "get_state" || action == "list_apps" || action == "now_playing" ||
+                (action == "photo" && j.optString("op", "state").trim().lowercase() == "state")
+            if (!readOnly && result.startsWith("ok")) {
+                partsDone++
+                synchronized(doneList) { doneList.add(desc.take(80)) }
+            }
             say("$step. $desc → ${if (action == "list_apps") result.take(6000) else result.take(160)}")
             history.add("$step. $desc → ${result.take(700)}")
             Thread.sleep(300)

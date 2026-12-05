@@ -6,6 +6,14 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -32,6 +40,7 @@ object UserPhoto {
     const val W = 720
     const val H = 1600
     private const val CUT = "user_cut.webp"
+    private const val BG = "user_bg.webp"
     // stage 1: rough person, stage 2: edges and hair, stage 3: cleanup. All on the phone.
     private const val MODEL_ROUGH = "u2netp.onnx"     // 4.6 MB, whole-body salient object
     private const val MODEL_EDGE = "modnet.onnx"      // 25.9 MB, portrait matting
@@ -52,6 +61,13 @@ object UserPhoto {
             "شاشة القفل زي ما هي · جرّب صورة فيها شخص والخلفية باينة حواليه"
 
     fun cutFile(c: Context) = File(c.filesDir, CUT)
+    fun bgFile(c: Context) = File(c.filesDir, BG)
+
+    /** The blurred, darkened copy of the same photo that sits behind him. */
+    fun bg(c: Context): Bitmap? = try {
+        val f = bgFile(c)
+        if (f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath) else null
+    } catch (e: Throwable) { null }
     fun exists(c: Context) = cutFile(c).length() > 0L
 
     fun cut(c: Context): Bitmap? = try {
@@ -63,6 +79,7 @@ object UserPhoto {
 
     fun clear(c: Context): String {
         cutFile(c).delete()
+        bgFile(c).delete()
         LockAssets.reset()
         return "ok: صورتك اتشالت من الموبايل، وشاشة القفل رجعت سودا زي الأول"
     }
@@ -126,11 +143,81 @@ object UserPhoto {
         return try {
             cutFile(c).outputStream().use { layer.compress(Bitmap.CompressFormat.WEBP, 95, it) }
             if (!exists(c)) return "error: الملف مش موجود بعد الحفظ"
+            try {
+                plate(work).outputStream().use { bgFile(c).outputStream().use { o -> it.compress(Bitmap.CompressFormat.WEBP, 88, o) } }
+            } catch (e: Throwable) { bgFile(c).delete() }
             LockAssets.reset()
             "ok: صورتك بقت صورة القفل، والشخص اتقص على الموبايل · اقفل الشاشة وافتحها"
         } catch (e: Throwable) {
             "error: الحفظ فشل (${e.javaClass.simpleName})"
         }
+    }
+
+    /**
+     * The background behind him: the same photo, cropped to cover the frame (no tiling,
+     * no mirroring), heavily blurred, darkened and given a light top scrim so the white
+     * clock and the capsule stay readable. Built once, when he picks the photo, and then
+     * drawn as a single bitmap: nothing is computed while the lock screen is up.
+     */
+    private fun plate(work: Bitmap): Bitmap {
+        val cover = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(cover)
+        val s = Math.max(W.toFloat() / work.width, H.toFloat() / work.height)
+        val dw = work.width * s
+        val dh = work.height * s
+        cv.drawBitmap(work, null, RectF((W - dw) / 2f, (H - dh) / 2f, (W + dw) / 2f, (H + dh) / 2f),
+            Paint(Paint.FILTER_BITMAP_FLAG))
+        // heavy blur: shrink, box blur, grow again
+        val tw = Math.max(8, W / 10)
+        val th = Math.max(8, H / 10)
+        val tiny = Bitmap.createScaledBitmap(cover, tw, th, true)
+        val px = IntArray(tw * th)
+        tiny.getPixels(px, 0, tw, 0, 0, tw, th)
+        var a = px
+        var b = IntArray(tw * th)
+        val r = 6
+        repeat(2) {
+            for (y in 0 until th) for (x in 0 until tw) {
+                var sr = 0; var sg = 0; var sb = 0; var n = 0
+                for (k in -r..r) {
+                    val xx = (x + k).coerceIn(0, tw - 1)
+                    val q = a[y * tw + xx]
+                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
+                }
+                b[y * tw + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+            }
+            val t = a; a = b; b = t
+            for (y in 0 until th) for (x in 0 until tw) {
+                var sr = 0; var sg = 0; var sb = 0; var n = 0
+                for (k in -r..r) {
+                    val yy = (y + k).coerceIn(0, th - 1)
+                    val q = a[yy * tw + x]
+                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
+                }
+                b[y * tw + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+            }
+            val t2 = a; a = b; b = t2
+        }
+        val soft = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+        soft.setPixels(a, 0, tw, 0, 0, tw, th)
+        val big = Bitmap.createScaledBitmap(soft, W, H, true)
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val oc = Canvas(out)
+        val p = Paint(Paint.FILTER_BITMAP_FLAG)
+        // darken and cool it: multiply by about half
+        p.colorFilter = PorterDuffColorFilter(Color.rgb(104, 108, 116), PorterDuff.Mode.MULTIPLY)
+        oc.drawBitmap(big, 0f, 0f, p)
+        p.colorFilter = null
+        // a light scrim that fades down the top third, for the clock and the date
+        p.shader = LinearGradient(0f, 0f, 0f, H * 0.62f,
+            Color.argb(140, 0, 0, 0), Color.argb(0, 0, 0, 0), Shader.TileMode.CLAMP)
+        oc.drawRect(0f, 0f, W.toFloat(), H * 0.62f, p)
+        p.shader = null
+        if (tiny !== cover) tiny.recycle()
+        if (soft !== big) soft.recycle()
+        if (big !== out) big.recycle()
+        if (cover !== out) cover.recycle()
+        return out
     }
 
     /** Decodes, applies the EXIF rotation and keeps it small enough to work on. */

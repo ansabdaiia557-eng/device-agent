@@ -22,9 +22,10 @@ object LockAssets {
         photo = null; cut = null; glow = null; blurP = null; blurPC = null; glassP = null; glassPC = null
     }
 
-    /** There is no background photo any more: the lock screen is the app's own dark surface. */
+    /** The background is a blurred, darkened copy of his own photo; without one, the dark surface. */
     @Synchronized fun quickPhoto(ctx: Context) {
-        photo = null
+        if (photo != null) return
+        try { photo = UserPhoto.bg(ctx) } catch (e: Throwable) {}
     }
 
     @Synchronized fun load(ctx: Context) {
@@ -45,7 +46,8 @@ object LockAssets {
             }
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
-            photo = null; blurP = null; blurPC = null; glassP = null; glassPC = null
+            photo = UserPhoto.bg(ctx)
+            blurP = null; blurPC = null; glassP = null; glassPC = null
         } catch (e: Throwable) {}
     }
 

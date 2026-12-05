@@ -709,7 +709,9 @@ class MainActivity : Activity() {
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val cv = Canvas(out)
             val r = Rect(0, 0, w, h)
-            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
+            val bg = UserPhoto.bg(this)
+            if (bg != null) cv.drawBitmap(bg, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+            else cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
                 Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
                     android.graphics.Color.rgb(13, 15, 19), android.graphics.Color.BLACK, android.graphics.Shader.TileMode.CLAMP) })
             cv.drawBitmap(c, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
