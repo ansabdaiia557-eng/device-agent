@@ -7,6 +7,8 @@ import java.util.concurrent.TimeUnit
 
 object Agent {
     private const val MAX_STEPS = 30
+    private const val MAX_PROVIDER_TRIES = 4   // per call, across both providers
+    private const val MAX_PROVIDER_FAILS = 2   // give-ups per run before the run stops
 
     val log = ArrayList<String>()
     @Volatile var listener: ((String) -> Unit)? = null
@@ -130,6 +132,9 @@ The user's message may also be a single short command; then one step is enough."
 
     private fun teardown() {}
 
+    /** The provider stayed busy through every allowed retry: the run stops instead of stepping on. */
+    private class ProviderBusy(val why: String) : Exception(why)
+
     private fun isTemp(e: Exception): Boolean {
         val m = e.message ?: ""
         return m.contains("HTTP 503") || m.contains("HTTP 429") || m.contains("HTTP 500") ||
@@ -139,27 +144,36 @@ The user's message may also be a single short command; then one step is enough."
 
     private fun generate(prompt: String, system: String = SYSTEM): String {
         var attempt = 0
-        while (true) {
+        var last = ""
+        while (attempt < MAX_PROVIDER_TRIES) {
             val pv = provs[pi]
             try {
                 return OpenAiCompat.generate(pv.base, pv.key, pv.model, system, prompt)
             } catch (e: Exception) {
                 if (stop) throw e
                 attempt++
+                last = e.message ?: ""
                 val next = pi + 1 < provs.size
-                val rate = (e.message ?: "").contains("HTTP 429")
+                val rate = last.contains("HTTP 429")
                 if (next && (rate || attempt >= 2 || !isTemp(e))) {
-                    pi++; attempt = 0
+                    pi++
                     say("🔀 المزود التاني شغال دلوقتي (${provs[pi].model})")
                     continue
                 }
-                if (!isTemp(e) || attempt >= 5) throw e
-                val wait = 2L shl (attempt - 1)
+                if (!isTemp(e) || attempt >= MAX_PROVIDER_TRIES) break
                 if (attempt == 3) say("🔁 المزود مشغول، بحاول تاني...")
-                Thread.sleep(wait * 1000)
+                Thread.sleep((2L shl (attempt - 1)) * 1000)
             }
         }
+        // Every allowed try is used up. Never loop on this: the run stops here.
+        providerFails++
+        throw ProviderBusy(last.ifBlank { "provider did not answer" })
     }
+
+    private var providerFails = 0
+    private var repeatSig = ""
+    private var repeatCount = 0
+    private var lastResult = ""
 
     @Volatile private var appCtx: Context? = null
     @Volatile private var lastImage: String? = null
@@ -369,6 +383,10 @@ The user's message may also be a single short command; then one step is enough."
     fun canUndo(): Boolean = runSnapshot != null
 
     private fun beginRun() {
+        providerFails = 0
+        repeatSig = ""
+        repeatCount = 0
+        lastResult = ""
         runSnapshot = null
         runSystemUndo = null
         synchronized(runChanges) { runChanges.clear() }
@@ -419,7 +437,16 @@ The user's message may also be a single short command; then one step is enough."
             val prompt = "GOAL: $goal\n\nSTEPS SO FAR:\n" +
                 (if (history.isEmpty()) "(none)" else history.takeLast(8).joinToString("\n")) +
                 "\n\nDo it one action per step. If the goal has several parts, do the next unfinished part now and keep going until every part is done; do not reply that they need separate requests."
-            val raw = generate(prompt)
+            val raw = try {
+                generate(prompt)
+            } catch (e: ProviderBusy) {
+                if (providerFails >= MAX_PROVIDER_FAILS) {
+                    say("🛑 المزود مشغول ومردش بعد $providerFails محاولات · وقفت. مغيرتش حاجة، وجرب تاني بعد شوية.")
+                    return
+                }
+                say("🔁 المزود مشغول · محاولة أخيرة للخطوة دي")
+                continue
+            }
             val j = try { JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) }
             catch (e: Exception) {
                 bad++
@@ -428,6 +455,15 @@ The user's message may also be a single short command; then one step is enough."
             }
             val action = j.optString("action")
             if (stop) { say("⏹ اتوقف"); return }
+            // The same step asked for again and again is a stuck run, not progress.
+            val sig = action + "|" + j.optString("command") + "|" + j.optString("commands") + "|" +
+                j.optString("scene") + "|" + j.optString("op") + "|" + j.optString("name") + "|" +
+                j.optString("date") + "|" + j.optBoolean("on")
+            if (sig == repeatSig) repeatCount++ else { repeatSig = sig; repeatCount = 1 }
+            if (repeatCount > 2 || (repeatCount == 2 && lastResult.startsWith("error"))) {
+                say("🛑 نفس الخطوة اتكررت من غير نتيجة · وقفت. مغيرتش حاجة.")
+                return
+            }
             if (action == "done") { say("✅ " + j.optString("message", "تم")); return }
             if (action == "fail") {
                 if (!failNudged) {
@@ -536,6 +572,7 @@ The user's message may also be a single short command; then one step is enough."
                 result = shell(j.optString("command"))
                 desc = "shell `${j.optString("command")}`"
             }
+            lastResult = result
             say("$step. $desc → ${if (action == "list_apps") result.take(6000) else result.take(160)}")
             history.add("$step. $desc → ${result.take(700)}")
             Thread.sleep(300)
