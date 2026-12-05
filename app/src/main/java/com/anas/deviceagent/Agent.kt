@@ -201,7 +201,7 @@ The user's message may also be a single short command; then one step is enough."
         if (!liveActive(ctx, MusicWallpaper::class.java)) {
                 val opened = openPicker(ctx, MusicWallpaper::class.java)
                 "error: الصورة اتسجلت كأساس بس خلفية الموسيقى مش مفعّلة فمش هتبان" +
-                    (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
+                    (if (opened) ". فتحت شاشة التفعيل، دوس تأكيد مرة واحدة · $HOME_ONLY" else ". المستخدم يفعّلها من تبويب الخلفية")
             } else "ok: الصورة بقت أساس خلفية الموسيقى"
         } catch (e: Throwable) { "error: ${e.message}" }
     }
@@ -258,14 +258,14 @@ The user's message may also be a single short command; then one step is enough."
             if (trySetComponent(ctx, LiquidWallpaper::class.java)) return "ok: مشهد الزجاج السايل اتفعّل · اقفل الشاشة وافتحها"
             val opened = openPicker(ctx, LiquidWallpaper::class.java)
             return "error: مشهد الزجاج السايل مش هيبان لأن الخلفية الحية مش مفعّلة" +
-                (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
+                (if (opened) ". فتحت شاشة التفعيل، دوس تأكيد مرة واحدة · $HOME_ONLY" else ". المستخدم يفعّلها من تبويب الخلفية")
         }
         if (sc.contains("ring") || sc.contains("حلق") || sc.contains("زجاج") || sc.contains("glass")) {
             if (liveActive(ctx, RingWallpaper::class.java)) return "ok: مشهد الحلقة الزجاجية شغال"
             if (trySetComponent(ctx, RingWallpaper::class.java)) return "ok: مشهد الحلقة الزجاجية اتفعّل · اقفل الشاشة وافتحها"
             val opened = openPicker(ctx, RingWallpaper::class.java)
             return "error: الحلقة الزجاجية مش هيبان لأن الخلفية الحية مش مفعّلة" +
-                (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
+                (if (opened) ". فتحت شاشة التفعيل، دوس تأكيد مرة واحدة · $HOME_ONLY" else ". المستخدم يفعّلها من تبويب الخلفية")
         }
         val v = if (sc.contains("moon") || sc.contains("قمر")) "moon"
         else if (sc.contains("code") || sc.contains("كود") || sc.contains("اكواد") || sc.contains("أكواد") || sc.contains("hacker") || sc.contains("terminal")) "code"
