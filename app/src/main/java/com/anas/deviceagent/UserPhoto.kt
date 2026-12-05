@@ -56,6 +56,24 @@ object UserPhoto {
         "مقدرتش أفصل شخص عن الخلفية في الصورة دي (القص طلع الصورة كلها) فمش هحطها. " +
             "شاشة القفل زي ما هي · جرّب صورة فيها شخص والخلفية باينة حواليه"
 
+    /** Which photo the lock screen shows: the original baked one, or the one he picked. */
+    private const val SRC = "photo_src"
+
+    /**
+     * True when the lock screen shows the photo that shipped with the app. Its cutout and its
+     * glass plates are already made, so nothing runs: it is decoded and drawn as it was.
+     */
+    fun orig(c: Context): Boolean {
+        val v = c.getSharedPreferences("prefs", Context.MODE_PRIVATE).getString(SRC, "")
+        return if (v.isNullOrEmpty()) !exists(c) else v == "orig"
+    }
+
+    fun setOrig(c: Context, on: Boolean) {
+        c.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit()
+            .putString(SRC, if (on) "orig" else "mine").apply()
+        LockAssets.reset()
+    }
+
     fun cutFile(c: Context) = File(c.filesDir, CUT)
     fun bgFile(c: Context) = File(c.filesDir, BG)
 
@@ -79,16 +97,20 @@ object UserPhoto {
         BitmapFactory.decodeFile(cutFile(c).absolutePath)
     } catch (e: Throwable) { null }
 
-    fun state(c: Context): String =
-        if (exists(c)) "صورتك الشخصية على خلفية سودا" else "مفيش صورة، شاشة القفل سودا"
+    fun state(c: Context): String = when {
+        orig(c) -> "الصورة الأصلية، زي أول نسخة، من غير أي معالجة"
+        exists(c) -> "الصورة اللي اخترتها، الشخص مقصوص ومتوسّط"
+        else -> "مفيش صورة، شاشة القفل سودا"
+    }
 
+    /** Back to the original photo; the one he picked is forgotten. */
     fun clear(c: Context): String {
         cutFile(c).delete()
         bgFile(c).delete()
         glassFile(c).delete()
         glasscFile(c).delete()
-        LockAssets.reset()
-        return "ok: صورتك اتشالت من الموبايل، وشاشة القفل رجعت سودا زي الأول"
+        setOrig(c, true)
+        return "ok: رجعت للصورة الأصلية اللي كانت في التطبيق، وصورتك اللي اخترتها اتشالت"
     }
 
     /** A photo picked from the gallery. */
@@ -96,7 +118,7 @@ object UserPhoto {
         val bytes = try { c.contentResolver.openInputStream(uri)!!.use { it.readBytes() } } catch (e: Throwable) {
             return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
         }
-        return process(c, bytes)
+        return done(c, process(c, bytes))
     }
 
     /** A photo he attached in the agent chat: that file is already on the phone. */
@@ -106,7 +128,13 @@ object UserPhoto {
         val bytes = try { f.readBytes() } catch (e: Throwable) {
             return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
         }
-        return process(c, bytes)
+        return done(c, process(c, bytes))
+    }
+
+    /** A picked photo that went through is the one on the lock screen from now on. */
+    private fun done(c: Context, r: String): String {
+        if (r.startsWith("ok")) setOrig(c, false)
+        return r
     }
 
     private fun process(c: Context, bytes: ByteArray): String {

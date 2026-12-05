@@ -586,7 +586,7 @@ class LockService : android.app.Service() {
         fun showShield(c: Context) {
             try {
                 if (shield != null || !android.provider.Settings.canDrawOverlays(c)) return
-                if (!UserPhoto.exists(c)) return
+                if (!UserPhoto.exists(c) && !UserPhoto.orig(c)) return
                 LockAssets.quickPhoto(c)
                 val wm = c.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
                 val v = FrameLayout(c.applicationContext).apply { setBackgroundColor(Color.BLACK); addView(LockPhotoView(c.applicationContext)); addView(LockFigureView(c.applicationContext)) }

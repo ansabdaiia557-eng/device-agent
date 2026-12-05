@@ -313,6 +313,15 @@ class MainActivity : Activity() {
                 setOnClickListener { pickPhoto() }
             })
             addView(Button(this@MainActivity).apply {
+                text = "الصورة الأصلية (زي أول نسخة، من غير أي معالجة)"
+                setOnClickListener {
+                    UserPhoto.setOrig(this@MainActivity, true)
+                    photoStatus.text = "صورة القفل: " + UserPhoto.state(this@MainActivity)
+                    refreshPhotoPreview()
+                    Toast.makeText(this@MainActivity, "رجعت للصورة الأصلية", Toast.LENGTH_SHORT).show()
+                }
+            })
+            addView(Button(this@MainActivity).apply {
                 text = "امسح صورتك وارجع للأصلية"
                 setOnClickListener {
                     Toast.makeText(this@MainActivity, UserPhoto.clear(this@MainActivity).removePrefix("ok: "), Toast.LENGTH_LONG).show()
@@ -702,14 +711,17 @@ class MainActivity : Activity() {
     /** Small preview of the result: the person layer on the same dark surface the lock uses. */
     private fun refreshPhotoPreview() {
         val iv = photoPreview ?: return
-        if (!UserPhoto.exists(this)) { iv.visibility = View.GONE; iv.setImageDrawable(null); return }
+        val orig = UserPhoto.orig(this)
+        if (!orig && !UserPhoto.exists(this)) { iv.visibility = View.GONE; iv.setImageDrawable(null); return }
         Thread {
-            val c = UserPhoto.cut(this) ?: return@Thread
+            val c = (if (orig) try { android.graphics.BitmapFactory.decodeStream(assets.open("lock_cut.webp")) } catch (e: Throwable) { null }
+                     else UserPhoto.cut(this)) ?: return@Thread
             val w = 200; val h = 444
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val cv = Canvas(out)
             val r = Rect(0, 0, w, h)
-            val bg = UserPhoto.bg(this)
+            val bg = if (orig) try { android.graphics.BitmapFactory.decodeStream(assets.open("lock_photo.jpg")) } catch (e: Throwable) { null }
+                     else UserPhoto.bg(this)
             if (bg != null) cv.drawBitmap(bg, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
             else cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
                 Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),

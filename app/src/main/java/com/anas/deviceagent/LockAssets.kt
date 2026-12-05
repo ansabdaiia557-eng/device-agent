@@ -16,21 +16,45 @@ object LockAssets {
     @Volatile var blurPC: Bitmap? = null  // photo plus him, for the notification cards (they sit in front)
     @Volatile var glassP: Bitmap? = null   // light-blur photo for the liquid-glass clock
     @Volatile var glassPC: Bitmap? = null  // light-blur photo+him for the liquid-glass cards
+    @Volatile private var src: String? = null   // which photo the loaded layers belong to
 
     /** Drops everything decoded so the next draw picks up a new or cleared photo. */
     fun reset() {
-        photo = null; cut = null; glow = null; blurP = null; blurPC = null; glassP = null; glassPC = null
+        photo = null; cut = null; glow = null; blurP = null; blurPC = null; glassP = null; glassPC = null; src = null
     }
 
     /** The background is a blurred, darkened copy of his own photo; without one, the dark surface. */
     @Synchronized fun quickPhoto(ctx: Context) {
         if (photo != null) return
-        try { photo = UserPhoto.bg(ctx) } catch (e: Throwable) {}
+        try {
+            photo = if (UserPhoto.orig(ctx)) BitmapFactory.decodeStream(ctx.assets.open(ORIG_BG)) else UserPhoto.bg(ctx)
+        } catch (e: Throwable) {}
     }
 
+    // The photo that shipped with the app, with its own cutout and its own glass plates.
+    private const val ORIG_BG = "lock_photo.jpg"
+    private const val ORIG_CUT = "lock_cut.webp"
+    private const val ORIG_P = "lock_blur_p.png"
+    private const val ORIG_PC = "lock_blur_pc.png"
+
+    /** Decodes the baked layers. Nothing is cut, nothing is blurred, nothing is made. */
+    private fun loadOrig(ctx: Context): Boolean = try {
+        val a = ctx.assets
+        val bg = BitmapFactory.decodeStream(a.open(ORIG_BG)) ?: return false
+        val cu = BitmapFactory.decodeStream(a.open(ORIG_CUT)) ?: return false
+        val p = BitmapFactory.decodeStream(a.open(ORIG_P)) ?: return false
+        val pc = BitmapFactory.decodeStream(a.open(ORIG_PC)) ?: return false
+        photo = bg; cut = cu; glow = null
+        glassP = p; blurP = p; glassPC = pc; blurPC = pc
+        true
+    } catch (e: Throwable) { false }
+
     @Synchronized fun load(ctx: Context) {
-        if (cut != null && glassPC != null) return
+        val want = if (UserPhoto.orig(ctx)) "orig" else "mine"
+        if (src == want && cut != null && glassPC != null) return
+        if (src != want) reset()
         try {
+            if (want == "orig" && loadOrig(ctx)) { src = "orig"; return }
             // Nothing is shipped: the only person layer there is is the one cut from his photo on his phone.
             // the old build's background photo is gone for good: only the person layer is kept
             try { java.io.File(ctx.filesDir, "user_photo.jpg").delete() } catch (e: Throwable) {}
@@ -39,6 +63,7 @@ object LockAssets {
                 // no photo: the glass still refracts the app's own dark surface
                 val dark = small(darkPlate())
                 glassP = dark; blurP = dark; glassPC = dark; blurPC = dark
+                src = want
                 return
             }
             val c = UserPhoto.cut(ctx) ?: return
@@ -68,6 +93,7 @@ object LockAssets {
             glassPC = front
             blurP = glassP
             blurPC = glassPC
+            src = want
         } catch (e: Throwable) {}
     }
 
