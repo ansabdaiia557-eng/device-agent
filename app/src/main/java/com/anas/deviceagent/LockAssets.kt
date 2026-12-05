@@ -26,30 +26,23 @@ object LockAssets {
     @Synchronized fun quickPhoto(ctx: Context) {
         if (photo != null) return
         try {
-            photo = if (UserPhoto.exists(ctx)) UserPhoto.photo(ctx)
-            else ctx.assets.open("lock_photo.jpg").use { BitmapFactory.decodeStream(it) }
+            photo = if (UserPhoto.exists(ctx)) UserPhoto.photo(ctx) else null
         } catch (e: Throwable) {}
     }
 
     @Synchronized fun load(ctx: Context) {
         if (photo != null && blurPC != null) return
         try {
-            val user = UserPhoto.exists(ctx)
-            val p = if (user) (photo ?: UserPhoto.photo(ctx) ?: return)
-            else (photo ?: ctx.assets.open("lock_photo.jpg").use { BitmapFactory.decodeStream(it) })
-            val c = if (user) (UserPhoto.cut(ctx) ?: return)
-            else ctx.assets.open("lock_cut.webp").use { BitmapFactory.decodeStream(it) }
-            if (user) {
-                // his own photo: the two glass plates are made here instead of shipped
-                blurP = glassBlur(p)
-                val comp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
-                Canvas(comp).apply { drawBitmap(p, 0f, 0f, null); drawBitmap(c, 0f, 0f, null) }
-                blurPC = glassBlur(comp)
-                if (comp !== p && comp !== c) comp.recycle()
-            } else {
-                blurP = ctx.assets.open("lock_blur_p.png").use { BitmapFactory.decodeStream(it) }
-                blurPC = ctx.assets.open("lock_blur_pc.png").use { BitmapFactory.decodeStream(it) }
-            }
+            // No photo is shipped: the only one there is is the one he picked, kept on his phone.
+            if (!UserPhoto.exists(ctx)) { reset(); return }
+            val p = photo ?: UserPhoto.photo(ctx) ?: return
+            val c = UserPhoto.cut(ctx) ?: return
+            // the two glass plates are made here instead of shipped
+            blurP = glassBlur(p)
+            val comp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
+            Canvas(comp).apply { drawBitmap(p, 0f, 0f, null); drawBitmap(c, 0f, 0f, null) }
+            blurPC = glassBlur(comp)
+            if (comp !== p && comp !== c) comp.recycle()
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
             photo = p

@@ -38,9 +38,15 @@ object LockDesign {
 
 class LockPhotoView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val night = Paint().apply {
+        shader = LinearGradient(0f, 0f, 0f, LockDesign.H,
+            Color.rgb(13, 15, 19), Color.rgb(0, 0, 0), Shader.TileMode.CLAMP)
+    }
     override fun onDraw(c: Canvas) {
-        val b = LockAssets.photo ?: run { c.drawColor(Color.BLACK); return }
-        c.save(); LockDesign.apply(c, width, height); c.drawBitmap(b, 0f, 0f, p); c.restore()
+        c.save(); LockDesign.apply(c, width, height)
+        val b = LockAssets.photo
+        if (b != null) c.drawBitmap(b, 0f, 0f, p) else c.drawRect(0f, 0f, LockDesign.W, LockDesign.H, night)
+        c.restore()
     }
 }
 
