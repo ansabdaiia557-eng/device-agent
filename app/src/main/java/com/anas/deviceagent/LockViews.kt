@@ -55,7 +55,7 @@ class LockPhotoView(ctx: Context) : View(ctx) {
  * which is the size he has in the photo. Stored as text so a hand-set value can never crash.
  */
 object Fig {
-    const val DEF = 0.55f
+    const val DEF = 1.0f   // the size he has in the photo: the lock looks as it always did
     private fun p(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
     fun scale(c: Context): Float = try { p(c).getString("fig_scale", null)?.toFloat() ?: DEF } catch (e: Throwable) { DEF }
     fun dy(c: Context): Float = try { p(c).getString("fig_dy", null)?.toFloat() ?: 0f } catch (e: Throwable) { 0f }
