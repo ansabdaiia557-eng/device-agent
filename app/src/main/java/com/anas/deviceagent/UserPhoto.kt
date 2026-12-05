@@ -64,7 +64,24 @@ object UserPhoto {
      * the cut-out worked, so a failed cut never leaves a photo with no person layer.
      */
     fun set(c: Context, uri: Uri): String {
-        val src = try { upright(c, uri) } catch (e: Throwable) {
+        val bytes = try { c.contentResolver.openInputStream(uri)!!.use { it.readBytes() } } catch (e: Throwable) {
+            return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
+        }
+        return process(c, bytes)
+    }
+
+    /** Same thing for a photo he attached in the agent chat: that file is already on the phone. */
+    fun setPath(c: Context, path: String): String {
+        val f = File(path)
+        if (!f.exists() || f.length() == 0L) return "error: مفيش صورة على المسار ده"
+        val bytes = try { f.readBytes() } catch (e: Throwable) {
+            return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
+        }
+        return process(c, bytes)
+    }
+
+    private fun process(c: Context, bytes: ByteArray): String {
+        val src = try { upright(bytes) } catch (e: Throwable) {
             return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
         }
         val cover = cover(src)
@@ -88,8 +105,7 @@ object UserPhoto {
     }
 
     /** Decodes with sampling and applies the EXIF rotation, so a gallery photo is never sideways. */
-    private fun upright(c: Context, uri: Uri): Bitmap {
-        val bytes = c.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+    private fun upright(bytes: ByteArray): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var ss = 1
@@ -97,13 +113,12 @@ object UserPhoto {
         var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
             BitmapFactory.Options().apply { inSampleSize = ss }) ?: throw IllegalStateException("decode")
         val rot = try {
-            c.contentResolver.openInputStream(uri)!!.use { ins ->
-                when (ExifInterface(ins).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
+            when (ExifInterface(java.io.ByteArrayInputStream(bytes))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
             }
         } catch (e: Throwable) { 0 }
         if (rot != 0) {
