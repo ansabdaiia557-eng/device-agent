@@ -195,10 +195,7 @@ The user's message may also be a single short command; then one step is enough."
             val s = Math.min(1f, 2000f / Math.max(bmp.width, bmp.height))
             val out = if (s < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
             java.io.File(ctx.filesDir, "wp_base.jpg").outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
-            if (!liveActive(ctx, MusicWallpaper::class.java) && trySetComponent(ctx, MusicWallpaper::class.java)) {
-            return "ok: المشهد بقى $name · اقفل الشاشة وافتحها عشان يظهر"
-        }
-        if (!liveActive(ctx, MusicWallpaper::class.java)) {
+            if (!liveActive(ctx, MusicWallpaper::class.java)) {
                 val opened = openPicker(ctx, MusicWallpaper::class.java)
                 "error: الصورة اتسجلت كأساس بس خلفية الموسيقى مش مفعّلة فمش هتبان" +
                     (if (opened) ". فتحت شاشة التفعيل، دوس تأكيد مرة واحدة · $HOME_ONLY" else ". المستخدم يفعّلها من تبويب الخلفية")
@@ -235,7 +232,9 @@ The user's message may also be a single short command; then one step is enough."
      * lock. Either way the result is read back, never assumed.
      */
     private fun trySetComponent(ctx: Context, cls: Class<*>): Boolean = try {
-        android.app.WallpaperManager.getInstance(ctx).setWallpaperComponent(android.content.ComponentName(ctx, cls))
+        val wm = android.app.WallpaperManager.getInstance(ctx)
+        val m = wm.javaClass.getMethod("setWallpaperComponent", android.content.ComponentName::class.java)
+        m.invoke(wm, android.content.ComponentName(ctx, cls))
         liveActive(ctx, cls)
     } catch (e: Throwable) { false }
 
@@ -275,6 +274,9 @@ The user's message may also be a single short command; then one step is enough."
         prefs.edit().putString("wp_scene", v).apply()
         if (prefs.getString("wp_scene", "") != v) return "error: المشهد مكتبش"
         val name = when (v) { "moon" -> "القمر"; "code" -> "الكود"; else -> "صورتي" }
+        if (!liveActive(ctx, MusicWallpaper::class.java) && trySetComponent(ctx, MusicWallpaper::class.java)) {
+            return "ok: المشهد بقى $name · اقفل الشاشة وافتحها عشان يظهر"
+        }
         if (!liveActive(ctx, MusicWallpaper::class.java)) {
             val opened = openPicker(ctx, MusicWallpaper::class.java)
             return "error: المشهد ($name) اتسجل بس خلفية الموسيقى مش مفعّلة فمش هيبان" +
