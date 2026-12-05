@@ -399,6 +399,7 @@ object AppSettings {
         sb.append("\nالكبسولة: ")
             .append(if (StudyTimer.onLock(c)) "على القفل" else "مش على القفل")
             .append(" · ").append(if (StudyTimer.onAod(c)) "على Always-On" else "مش على Always-On")
+        sb.append("\nالكبسولة دلوقتي: ").append(Slot.why(c))
         sb.append("\n").append(notifLine(c))
         return sb.toString()
     }

@@ -100,6 +100,27 @@ object Slot {
         return "${Exams.arabic(h12.toLong())}:${Exams.arabic((m / 10).toLong())}${Exams.arabic((m % 10).toLong())} $half"
     }
 
+    /**
+     * The same decision as [state], said in words, so the app can report why the
+     * slot under the clock is empty instead of leaving him to guess.
+     */
+    fun why(c: Context): String {
+        if (!StudyTimer.onLock(c)) return "مقفولة على شاشة القفل (من الإعدادات)"
+        val s = StudyTimer.session(c)
+        if (s != null) return when {
+            s.running -> "جلسة مذاكرة شغالة، وباقي ${s.clock()}"
+            s.paused -> "جلسة موقوفة، وباقي ${s.clock()}"
+            else -> "جلسة خلصت ومستنية تتشال (دوس عليها)"
+        }
+        if (dndOn(c)) return "عدم الإزعاج شغال"
+        if (sleepWindow(c)) return "داخل وقت النوم"
+        val cd = Exams.next(c)
+        if (cd != null) return "عدّاد امتحان: ${cd.small()} · ${cd.big()}"
+        val n = Exams.all(c).size
+        return if (n == 0) "فاضية: مفيش ولا امتحان في الليستة، فمفيش عدّاد"
+        else "فاضية: كل الامتحانات اللي في الليستة تاريخها فات ($n)"
+    }
+
     fun state(c: Context): SlotState {
         if (!StudyTimer.onLock(c)) return SlotState.NONE
         val s = StudyTimer.session(c)

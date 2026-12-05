@@ -31,6 +31,17 @@ object Exams {
             pr.edit().putString(K_LIST, encode(DEFAULT)).putBoolean(K_SEED, true).apply()
         }
         val raw = pr.getString(K_LIST, "") ?: ""
+        val list = decode(raw)
+        // A stored list that is not empty but cannot be read is corrupt, not an empty
+        // list: put the seeded exams back instead of losing the countdown for good.
+        if (list.isEmpty() && raw.isNotBlank()) {
+            pr.edit().putString(K_LIST, encode(DEFAULT)).apply()
+            return DEFAULT.sortedBy { key(it) }
+        }
+        return list
+    }
+
+    private fun decode(raw: String): List<Exam> {
         return raw.split(";").mapNotNull { part ->
             val f = part.split("|")
             if (f.size != 2) return@mapNotNull null
