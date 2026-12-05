@@ -1,9 +1,6 @@
 
-# his own lock photo never goes into the repo
-app/src/main/assets/lock_photo.jpg
-app/src/main/assets/lock_cut.webp
-app/src/main/assets/lock_blur_*.png
-
-# his own photos never go into the repo
+# The original lock photo and its baked cutout and plates DO ship: he asked for that photo
+# back as an option, and it is his own. Photos he sends for testing never go into the repo.
+# his own test photos never go into the repo
 *.onnx.tmp
 lock_person*.webp
