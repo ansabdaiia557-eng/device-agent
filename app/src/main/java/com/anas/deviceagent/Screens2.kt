@@ -1,0 +1,391 @@
+package com.anas.deviceagent
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Settings: the provider block first (it is the thing that decides whether the agent
+ * works at all), then the grouped sections that lead to each part of the app.
+ */
+
+private class Preset(val id: String, val label: String, val base: String, val model: String)
+
+private val PRESETS = listOf(
+    Preset("auto", "تلقائي", "", ""),
+    Preset("groq", "Groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
+    Preset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ""),
+    Preset("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ""),
+    Preset("custom", "مخصص", "", "")
+)
+
+/** Reads the model list from whatever OpenAI-compatible endpoint he is pointed at. */
+private fun fetchModels(base: String, key: String): List<String> {
+    val url = base.trim().trimEnd('/') + "/models"
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.requestMethod = "GET"
+    conn.connectTimeout = 15000
+    conn.readTimeout = 25000
+    conn.setRequestProperty("Authorization", "Bearer $key")
+    val code = conn.responseCode
+    val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    if (code !in 200..299) throw RuntimeException("HTTP $code: ${text.take(180)}")
+    val arr = JSONObject(text).optJSONArray("data") ?: throw RuntimeException("الرد مش فيه قائمة موديلات")
+    val out = ArrayList<String>()
+    for (i in 0 until arr.length()) {
+        val id = arr.optJSONObject(i)?.optString("id", "") ?: ""
+        if (id.isNotBlank()) out.add(id)
+    }
+    return out.sorted()
+}
+
+/** One real round trip, timed, so "متصل" is never a guess. */
+private fun testProvider(base: String, key: String, model: String): String {
+    if (base.isBlank() || key.isBlank() || model.isBlank()) return "error|املا الـ Base URL والموديل والمفتاح الأول"
+    val started = System.currentTimeMillis()
+    return try {
+        val url = base.trim().trimEnd('/') + "/chat/completions"
+        val body = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 1)
+            .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Authorization", "Bearer $key")
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val ms = System.currentTimeMillis() - started
+        if (code in 200..299) "ok|متصل · $ms ملي" else "error|فشل HTTP $code · ${text.take(120)}"
+    } catch (e: Throwable) {
+        "error|فشل: ${e.javaClass.simpleName} ${e.message?.take(90) ?: ""}"
+    }
+}
+
+internal fun MainActivity.screenSettings(): View {
+    val c = this
+    val root = pageRoot()
+    root.addView(topBar("الإعدادات", "مزوّد الخدمة · شاشة القفل · المذاكرة", 3))
+    val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+    val body = body()
+    scroll.addView(body)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    // ------------------------------------------------ provider block (the centrepiece)
+    val key2 = (prefs.getString("key2", "") ?: "")
+    val card = Ui.card(c, 18)
+    val titleRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    titleRow.addView(Ui.txt(c, "مزوّد الخدمة", 17f, Ui.TEXT, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    titleRow.addView(Ui.badge(c,
+        if (key2.isNotBlank()) "محفوظ" else "ناقص",
+        if (key2.isNotBlank()) Ui.GREEN else Ui.AMBER,
+        if (key2.isNotBlank()) Ui.GREEN_BG else 0xFF2A2413.toInt()))
+    card.addView(titleRow)
+    card.addView(Ui.space(c, 12))
+
+    // preset chips
+    val presetScroll = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false }
+    val presetRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+    val curPreset = prefs.getString("prov_preset", "auto") ?: "auto"
+    PRESETS.forEach { p ->
+        val sel = p.id == curPreset
+        val chip = Ui.txt(c, p.label, 13f, if (sel) Ui.TEXT else Ui.DIM, sel).apply {
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            Ui.surface(this, c, 999f, if (sel) Ui.A_SEL else Ui.A_TRACK, Ui.A_STROKE_SOFT)
+            isClickable = true
+            setOnClickListener {
+                prefs.edit().putString("prov_preset", p.id).apply()
+                if (p.base.isNotBlank()) prefs.edit().putString("base2", p.base).apply()
+                if (p.model.isNotBlank()) prefs.edit().putString("model2", p.model).apply()
+                rebuild()
+            }
+            Ui.press(this, 0.95f)
+        }
+        presetRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(6)
+        })
+    }
+    presetScroll.addView(presetRow)
+    card.addView(presetScroll)
+    card.addView(Ui.space(c, 12))
+
+    val baseField = Ui.field(c, "Base URL", prefs.getString("base2", "") ?: "")
+    card.addView(baseField, Ui.lpFull(c))
+    card.addView(Ui.space(c, 8))
+
+    // current model + fetched list
+    val modelNow = prefs.getString("model2", "") ?: ""
+    val modelHost = Ui.col(c)
+    fun modelRow(id: String, selected: Boolean): View {
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = Ui.shape(16f, if (selected) Ui.A_CARD2 else Ui.A_TRACK, if (selected) Ui.A_STROKE else Ui.A_STROKE_SOFT, 1f, c)
+            isClickable = true
+            setOnClickListener {
+                prefs.edit().putString("model2", id).apply()
+                toast("الموديل اتظبط: $id")
+                rebuild()
+            }
+            Ui.press(this, 0.99f)
+        }
+        row.addView(Ui.txt(c, if (selected) "●" else "○", 13f, if (selected) Ui.GREEN else Ui.FAINT))
+        row.addView(Ui.txt(c, id, 12.5f, if (selected) Ui.TEXT else Ui.DIM, selected).apply {
+            setPadding(dp(10), 0, dp(10), 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (selected) row.addView(Ui.badge(c, "الحالي", Ui.GREEN, Ui.GREEN_BG))
+        return row
+    }
+    modelHost.addView(Ui.txt(c, "الموديل", 12.5f, Ui.FAINT).apply { setPadding(dp(2), 0, dp(2), dp(6)) })
+    modelHost.addView(modelRow(modelNow.ifBlank { "لسه مختارش موديل" }, modelNow.isNotBlank()))
+    card.addView(modelHost, Ui.lpFull(c))
+    card.addView(Ui.space(c, 8))
+
+    val fetchedHost = Ui.col(c)
+    card.addView(fetchedHost, Ui.lpFull(c))
+    val fetchBtn = Ui.ghost(c, "جلب قائمة الموديلات من المزود") {
+        fetchedHost.removeAllViews()
+        fetchedHost.addView(Ui.txt(c, "بجيب القائمة…", 12.5f, Ui.DIM).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
+        Thread {
+            val r = try { "ok|" + fetchModels(baseField.text.toString(), keyField.text.toString().ifBlank { prefs.getString("key2", "") ?: "" }).joinToString("\n") }
+                    catch (e: Throwable) { "error|${e.message?.take(160) ?: "فشل"}" }
+            runOnUiThread {
+                fetchedHost.removeAllViews()
+                if (r.startsWith("ok|")) {
+                    val list = r.removePrefix("ok|").split("\n").filter { it.isNotBlank() }
+                    if (list.isEmpty()) fetchedHost.addView(Ui.txt(c, "المزود رجّع قائمة فاضية", 12.5f, Ui.AMBER))
+                    list.take(40).forEach { id -> fetchedHost.addView(modelRow(id, id == prefs.getString("model2", ""))) }
+                } else {
+                    fetchedHost.addView(Ui.txt(c, r.removePrefix("error|"), 12.5f, Ui.RED))
+                }
+            }
+        }.start()
+    }
+    card.addView(fetchBtn, Ui.lpFull(c))
+    card.addView(Ui.space(c, 12))
+
+    // key with show/hide
+    val keyField = Ui.field(c, "مفتاح API", key2, secret = true)
+    val keyRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    keyRow.addView(keyField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    var shown = false
+    val eye = Ui.txt(c, "عرض", 12f, Ui.DIM, true).apply {
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        Ui.surface(this, c, 999f, Ui.A_TRACK, Ui.A_STROKE_SOFT)
+        isClickable = true
+        setOnClickListener {
+            shown = !shown
+            keyField.inputType = if (shown) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                                 else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            keyField.setSelection(keyField.text.length)
+            text = if (shown) "إخفاء" else "عرض"
+        }
+        Ui.press(this)
+    }
+    keyRow.addView(eye, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+    card.addView(keyRow, Ui.lpFull(c))
+    card.addView(Ui.space(c, 12))
+
+    // save + test
+    val resultLine = Ui.txt(c, "لسه مجرّبناش الاتصال", 12.5f, Ui.FAINT).apply { setPadding(dp(2), dp(4), dp(2), dp(6)) }
+    val actions = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+    val save = Ui.primary(c, "حفظ") {
+        prefs.edit()
+            .putString("base2", baseField.text.toString().trim())
+            .putString("key2", keyField.text.toString().trim())
+            .apply()
+        Chat.closeRun()
+        toast("تم الحفظ")
+        rebuild()
+    }
+    val test = Ui.ghost(c, "اختبار الاتصال") {
+        resultLine.text = "بجرّب…"
+        resultLine.setTextColor(Ui.DIM)
+        Thread {
+            val r = testProvider(baseField.text.toString(), keyField.text.toString(), prefs.getString("model2", "") ?: "")
+            runOnUiThread {
+                val ok = r.startsWith("ok|")
+                resultLine.text = r.substringAfter("|")
+                resultLine.setTextColor(if (ok) Ui.GREEN else Ui.RED)
+            }
+        }.start()
+    }
+    actions.addView(save, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    actions.addView(test, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+    card.addView(actions, Ui.lpFull(c))
+    card.addView(resultLine, Ui.lpFull(c))
+    card.addView(Ui.txt(c, "التلقائي بيجرّب المزود الأول، ولو وقع بيروح للتاني لوحده.", 11.5f, Ui.FAINT))
+    body.addView(card)
+
+    // provider 2
+    body.addView(Ui.section(c, "المزود الاحتياطي"))
+    val alt = Ui.card(c, 16)
+    val base3 = Ui.field(c, "Base URL (اختياري)", prefs.getString("base3", "") ?: "")
+    val model3 = Ui.field(c, "Model", prefs.getString("model3", "") ?: "")
+    val key3 = Ui.field(c, "مفتاح API", prefs.getString("key3", "") ?: "", secret = true)
+    alt.addView(base3, Ui.lpFull(c)); alt.addView(Ui.space(c, 8))
+    alt.addView(model3, Ui.lpFull(c)); alt.addView(Ui.space(c, 8))
+    alt.addView(key3, Ui.lpFull(c)); alt.addView(Ui.space(c, 10))
+    alt.addView(Ui.ghost(c, "حفظ الاحتياطي") {
+        prefs.edit()
+            .putString("base3", base3.text.toString().trim())
+            .putString("model3", model3.text.toString().trim())
+            .putString("key3", key3.text.toString().trim())
+            .apply()
+        toast("تم")
+        rebuild()
+    }, Ui.lpFull(c))
+    body.addView(alt, lpTop(c))
+
+    // ------------------------------------------------ grouped sections
+    body.addView(Ui.section(c, "شاشة القفل"))
+    body.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c))
+    body.addView(Ui.row(c, "الخلفية", "المشاهد والستايل") { go("wallpaper") }, lpTop(c))
+    body.addView(Ui.row(c, "الكبسولة", "القفل + Always-On") { go("capsule") }, lpTop(c))
+    body.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
+
+    body.addView(Ui.section(c, "المذاكرة والوقت"))
+    body.addView(Ui.row(c, "مدة المذاكرة", "${StudyTimer.duration(this)} دقيقة") { go("study") }, lpTop(c))
+    body.addView(Ui.row(c, "الامتحانات", "${Exams.all(this).size} امتحان") { go("exams") }, lpTop(c))
+    body.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
+
+    body.addView(Ui.section(c, "الإشعارات والطاقة"))
+    body.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
+    body.addView(Ui.row(c, "عدم الإزعاج", "بيتقري من النظام") { go("notif") }, lpTop(c))
+
+    body.addView(Ui.section(c, "عن التطبيق"))
+    val about = Ui.card(c, 16)
+    about.addView(Ui.keyValue(c, "الإصدار", buildId()))
+    about.addView(Ui.keyValue(c, "Shizuku", shizukuLine()))
+    about.addView(Ui.space(c, 10))
+    about.addView(Ui.ghost(c, "ربط Shizuku") { requestShizuku() }, Ui.lpFull(c))
+    body.addView(about, lpTop(c))
+    return root
+}
+
+internal fun MainActivity.sleepRange(): String {
+    fun f(m: Int): String {
+        val hh = m / 60; val mm = m % 60
+        val ap = if (hh < 12) "ص" else "م"
+        val h12 = when { hh == 0 -> 12; hh > 12 -> hh - 12; else -> hh }
+        return "%d:%02d %s".format(h12, mm, ap)
+    }
+    return f(prefs.getInt("sleep_from", 22 * 60)) + " – " + f(prefs.getInt("sleep_to", 7 * 60))
+}
+
+// ------------------------------------------------------------------ lock screen
+
+internal fun MainActivity.screenLock(): View {
+    val c = this
+    val root = pageRoot()
+    root.addView(subBar("شاشة القفل", "زي ما هي بالظبط — التحديث ده مش بيلمسها"))
+    val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+    val body = body()
+    scroll.addView(body)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    val statusCard = Ui.card(c)
+    statusCard.addView(Ui.txt(c, "الحالة", 12.5f, Ui.FAINT))
+    statusCard.addView(Ui.space(c, 8))
+    statusCard.addView(Ui.txt(c, LockSetup.status(this), 13.5f, Ui.TEXT))
+    body.addView(statusCard)
+
+    body.addView(Ui.switchRow(c, "شاشة القفل الجديدة", "هي نفسها من غير أي تغيير", prefs.getBoolean("lock_on", false)) { on ->
+        prefs.edit().putBoolean("lock_on", on).apply()
+        if (on) LockSetup.startService(this) else stopService(Intent(this, LockService::class.java))
+        toast(if (on) "تم، اقفل الشاشة وافتحها" else "اتقفلت")
+        rebuild()
+    }, lpTop(c, 12))
+
+    body.addView(Ui.primary(c, "تفعيل وكل الأذونات") {
+        prefs.edit().putBoolean("lock_on", true).apply()
+        LockSetup.startService(this)
+        Thread {
+            val r = LockSetup.grant(this)
+            runOnUiThread {
+                toast(r)
+                if (!android.provider.Settings.canDrawOverlays(this)) {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")))
+                    } catch (e: Throwable) {}
+                }
+                rebuild()
+            }
+        }.start()
+    }, lpTop(c, 12))
+    body.addView(Ui.ghost(c, "جرّب شاشة القفل دلوقتي") {
+        startActivity(Intent(this, LockActivity::class.java))
+    }, lpTop(c, 8))
+    body.addView(Ui.txt(c, "الصورة وحجم الشخص ومكانه بقوا في شاشة «الصورة»، والكبسولة في شاشتها. القفل والألوان والزجاج زي v240 بالحرف.",
+        11.5f, Ui.FAINT).apply { setPadding(dp(4), dp(12), dp(4), 0) }, Ui.lpFull(c))
+    return root
+}
+
+// ------------------------------------------------------------------ always-on
+
+internal fun MainActivity.screenAod(): View {
+    val c = this
+    val root = pageRoot()
+    root.addView(subBar("Always-On", "الشاشة السودا اللي بتفضل شغالة وهي مقفولة"))
+    val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+    val body = body()
+    scroll.addView(body)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    body.addView(Ui.switchRow(c, "الشاشة الدائمة مفعّلة", null, prefs.getBoolean("aod_on", true)) { on ->
+        prefs.edit().putBoolean("aod_on", on).apply(); toast("تم، اقفل الشاشة وافتحها")
+    })
+    body.addView(Ui.switchRow(c, "الشاشة الدائمة اليدوية", "لمسة تعرضها، ولمسة تفتح القفل", prefs.getBoolean("aod_manual", true)) { on ->
+        prefs.edit().putBoolean("aod_manual", on).apply(); toast("تم، اقفل الشاشة وافتحها")
+    }, lpTop(c))
+    body.addView(Ui.switchRow(c, "إطفاء تلقائي في الجيب", "من حساس القرب، والإضاءة بتأكد", prefs.getBoolean("aod_pocket", true)) { on ->
+        prefs.edit().putBoolean("aod_pocket", on).apply()
+    }, lpTop(c))
+    body.addView(Ui.switchRow(c, "اعتبر الظلمة جيب", "لو حساس القرب بايظ", prefs.getBoolean("aod_dark_fallback", false)) { on ->
+        prefs.edit().putBoolean("aod_dark_fallback", on).apply(); toast("تم، يشتغل مع أول قفل")
+    }, lpTop(c))
+    body.addView(Ui.switchRow(c, "نوم عميق للشاشة السودا", "تطفي بجد لتوفير البطارية", prefs.getBoolean("aod_deepsleep", true)) { on ->
+        prefs.edit().putBoolean("aod_deepsleep", on).apply(); toast("تم، اقفل الشاشة وافتحها")
+    }, lpTop(c))
+    body.addView(Ui.row(c, "مدة النوم العميق", "${prefs.getInt("aod_deepsleep_min", 5)} دقائق") {
+        val next = when (prefs.getInt("aod_deepsleep_min", 5)) { 1 -> 5; 5 -> 10; else -> 1 }
+        prefs.edit().putInt("aod_deepsleep_min", next).apply()
+        rebuild()
+    }, lpTop(c))
+    body.addView(Ui.switchRow(c, "تنبيه أخضر عند وصول إشعار", null, prefs.getBoolean("aod_pulse", true)) { on ->
+        prefs.edit().putBoolean("aod_pulse", on).apply()
+    }, lpTop(c))
+    body.addView(Ui.switchRow(c, "أنميشن الشحن", null, prefs.getBoolean("charge_anim", true)) { on ->
+        prefs.edit().putBoolean("charge_anim", on).apply(); toast("تم، اقفل الشاشة وافتحها")
+    }, lpTop(c))
+
+    body.addView(Ui.section(c, "مواعيد الشاشة الدائمة"))
+    body.addView(Ui.slider(c, "تبدأ الساعة", 0, 23, prefs.getInt("aod_start", 7), { "$it" }) { v ->
+        prefs.edit().putInt("aod_start", v).apply()
+    }, lpTop(c))
+    body.addView(Ui.slider(c, "تنتهي الساعة (0 = نص الليل)", 0, 23, prefs.getInt("aod_end", 0), { "$it" }) { v ->
+        prefs.edit().putInt("aod_end", v).apply()
+    }, lpTop(c))
+
+    body.addView(Ui.txt(c, "الصحيان بالنقر المزدوج (فعّله من إعدادات النظام: أدوات الراحة ← الإيماءات والحركة ← إيماءات إيقاف الشاشة) أو زرار الباور. الشاشة السودا مش بتنوّر مع الرسايل، والكبسولة بتتحدث مرة في الدقيقة.",
+        11.5f, Ui.FAINT).apply { setPadding(dp(4), dp(14), dp(4), 0) }, Ui.lpFull(c))
+    return root
+}
