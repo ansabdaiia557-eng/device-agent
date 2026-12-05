@@ -129,11 +129,12 @@ object AppSettings {
         val op = j.optString("op", "list").trim().lowercase()
         return when (op) {
             "add" -> addExam(c, j)
+            "add_all", "addall", "add_many", "addmany", "many" -> addExams(c, j)
             "delete" -> deleteExam(c, j)
             "update" -> updateExam(c, j)
             "roll" -> rollExams(c)
             "list" -> "ok: " + listExams(c)
-            else -> "error: op must be add, delete, update, roll or list"
+            else -> "error: op must be add, add_all, delete, update, roll or list"
         }
     }
 
@@ -157,6 +158,75 @@ object AppSettings {
         val back = all.firstOrNull { it.name == name && it.year == d[0] && it.month == d[1] && it.day == d[2] }
             ?: return "error: الكتبة مكتبتش، الامتحان مش موجود في الليستة بعد الإضافة"
         return "ok: اتضاف امتحان ${back.name} ${back.day}/${back.month}/${back.year} · عندك ${all.size} امتحان" + note
+    }
+
+    /**
+     * His whole exam list in one message: "ضيف امتحاناتي: 31/12 فقه ورياضة بحتة، 2/1 حديث وصرف، 9/1 نحو وتوحد".
+     * Every date starts a new exam and the words after it are that exam's name, so nothing is dropped.
+     * Each one is written and then read back from the same store the list and the capsule read. The
+     * reply names every exam that went in and names anything it could not read.
+     */
+    private fun addExams(c: Context, j: JSONObject): String {
+        val items = ArrayList<Pair<String, String>>()      // name, date text
+        val arr = j.optJSONArray("exams")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i)
+            if (o != null) items.add(o.optString("name") to o.optString("date"))
+            else items.addAll(splitPairs(arr.optString(i)))
+        }
+        if (items.isEmpty()) {
+            val text = j.optString("text").ifBlank { j.optString("list").ifBlank { j.optString("message") } }
+            items.addAll(splitPairs(text))
+        }
+        if (items.isEmpty()) return "error: مفيش ولا امتحان في الرسالة دي، ابعته زي: 31/12 فقه، 2/1 حديث"
+
+        val added = ArrayList<String>()
+        val there = ArrayList<String>()
+        val bad = ArrayList<String>()
+        for ((name0, dateText) in items) {
+            var d = parseDate(dateText)
+            if (d == null) { bad.add((name0 + " " + dateText).trim()); continue }
+            val note = if (pastDate(d[0], d[1], d[2])) {
+                val y = nextYearFor(d[1], d[2]); d = intArrayOf(y, d[1], d[2]); true
+            } else false
+            val nm = name0.trim().ifBlank { "امتحان" }
+            val already = Exams.all(c).any { it.name == nm && it.year == d[0] && it.month == d[1] && it.day == d[2] }
+            if (already) { there.add("$nm ${d[2]}/${d[1]}/${d[0]}"); continue }
+            Exams.add(c, nm, d[0], d[1], d[2])
+            val ok = Exams.all(c).any { it.name == nm && it.year == d[0] && it.month == d[1] && it.day == d[2] }
+            if (ok) added.add("$nm ${d[2]}/${d[1]}/${d[0]}" + (if (note) " (التاريخ كان فات فبقى ${d[0]})" else ""))
+            else bad.add("$nm ${d[2]}/${d[1]}/${d[0]}")
+        }
+        if (added.isEmpty() && there.isEmpty()) return "error: مقدرتش أضيف ولا امتحان من الرسالة دي: " + bad.joinToString(" · ")
+        val sb = StringBuilder("ok: اتضاف ").append(added.size).append(" امتحان")
+        if (added.isNotEmpty()) sb.append(": ").append(added.joinToString(" · "))
+        if (there.isNotEmpty()) sb.append(if (added.isEmpty()) "" else " · ").append("كانوا موجودين: ").append(there.joinToString(" · "))
+        if (bad.isNotEmpty()) sb.append(" · مش فاهم دول: ").append(bad.joinToString(" · "))
+        sb.append(" · عندك ").append(Exams.all(c).size).append(" امتحان")
+        return sb.toString()
+    }
+
+    /** Every date in the text starts a pair; the words between one date and the next are its name. */
+    private fun splitPairs(text: String): List<Pair<String, String>> {
+        val t = ascii(text)
+        val ms = DATE_RE.findAll(t).toList()
+        if (ms.isEmpty()) return emptyList()
+        val out = ArrayList<Pair<String, String>>()
+        for ((k, m) in ms.withIndex()) {
+            val from = m.range.last + 1
+            val to = if (k + 1 < ms.size) ms[k + 1].range.first else t.length
+            var name = t.substring(from.coerceIn(0, t.length), to.coerceIn(0, t.length))
+            name = name.replace(Regex("[،,;:.\\-–—\\n\\t\\(\\)]+"), " ")
+            name = name.replace(Regex("^و\\s+"), "").trim()
+            out.add(name to m.value.trim())
+        }
+        return out
+    }
+
+    /** ISO, day/month(/year), or a day with an Arabic or English month name. */
+    private val DATE_RE: Regex by lazy {
+        val months = MONTHS.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+        Regex("(\\d{4}-\\d{1,2}-\\d{1,2})|(\\d{1,2}\\s*/\\s*\\d{1,2}(?:\\s*/\\s*\\d{2,4})?)|(\\d{1,2}\\s*(?:$months))", RegexOption.IGNORE_CASE)
     }
 
     /** Re-dates one exam, by index or by name. */
