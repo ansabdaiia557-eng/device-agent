@@ -33,7 +33,7 @@ object Agent {
     }
 
     private const val SYSTEM = """You control an Android phone for the user. Reply with ONE JSON object only:
-{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
+{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
 PREFER "shell": it runs invisibly in the background as the Android shell user (screen does not move). Put one command in "command" (no pipes, no redirects, no && or ;). Examples:
 - airplane mode: cmd connectivity airplane-mode enable|disable
 - Wi-Fi: svc wifi enable|disable   (if that fails: cmd wifi set-wifi-enabled enabled|disabled)
@@ -64,6 +64,14 @@ Wallpaper style: when the user describes how the live wallpaper should look/anim
 Idle black: action "set_wallpaper_idle_black" with "on": true/false (when nothing is playing the wallpaper is plain black). Skip buttons: action "set_wallpaper_skip" with "on": true/false shows or hides the previous/next buttons on the code scene (play/pause stays). Lock-screen notifications: action "set_wallpaper_lock_notifs" with "on": true/false draws the phone's notifications as styled glass cards in the wallpaper on the lock screen only (the user must turn off system lock-screen notifications in Android settings once).
 Flying letters: action "set_wallpaper_fly" with "on": true/false turns the code scene's flying-letters title effect on or off (letters fly in from all directions when the song changes).
 Wallpaper scenes: action "set_wallpaper_scene" with "scene": "moon" (dark calm night: glowing moon, a silhouette person on a chair who tips over on strong bass hits and gets back up, twinkling stars) "code" (pure black hacker terminal: the current song title typed like code, code rain, a roaming mouse pointer that pushes the characters) "image" (the user's own base image with the style effects) or "ring" (black/charcoal/silver smoked-glass ring that rotates and pulses with the music, with the song title as a liquid glass thread under it; it is a separate live wallpaper, so it opens the wallpaper picker and the user taps set). Use it for "حط خلفية القمر" etc.
+App settings: the app itself can be changed, no shell needed. These write the same prefs the settings screen writes, so the capsule, the Always-On screen and the settings panel update.
+- action "study" with "op": "set|start|pause|resume|clear|state" and optional "minutes" (any whole number 1-240; 37 is a valid value). "set" stores the length of the next session, "start" begins one.
+- action "exam" with "op": "add|delete|list", "name", "date": "YYYY-MM-DD" (add), "index" (1-based, from list) or "name" (delete).
+- action "sleep" with "on": true|false, "from": "HH:MM", "to": "HH:MM" (24h, any time).
+- action "aod" with any of "on", "manual", "pocket", "dark_fallback", "deepsleep", "pulse", "charge_anim" (true|false), "deepsleep_min" (1-60), "from_hour" (0-23), "to_hour" (0-23).
+- action "notifications" with "op": "cancel|restore|dnd_on|dnd_off|state". cancel/restore are the system floating (heads-up) notifications.
+- action "get_state" reads all of the above at once. Use it when the user asks what a setting is now, or before changing something you are unsure about.
+Every value is free-form inside those bounds, not limited to the presets the settings screen offers. Never say a change happened without an ok result from the action.
 Music: action "now_playing" returns the current track info (title/artist/state/app). Use it when the user mentions the current song.
 Installed apps: action "list_apps" with optional "filter" (app name or package part, Arabic or English) lists "App name → package.id" lines. Use it when the user asks for installed apps or a package name.
 Actions: shell ("command"), script ("commands"), set_wallpaper, now_playing, done ("message" = short result for the user), fail ("message" = why).
@@ -257,6 +265,23 @@ Rules: Never enter passwords or payment details, never send money or messages un
 
     @Volatile var confirmer: ((String) -> Boolean)? = null
 
+    /** Called after a settings action lands, with the one-line result the card shows. */
+    @Volatile var onSettingsChanged: ((String) -> Unit)? = null
+
+    @Volatile private var undoSnapshot: Map<String, Any?>? = null
+    @Volatile private var undoLabel: String = ""
+
+    fun canUndo(): Boolean = undoSnapshot != null
+
+    /** Puts back exactly the settings keys the last action touched. */
+    fun undoLast(c: Context): String {
+        val snap = undoSnapshot ?: return "مفيش حاجة أترجع"
+        AppSettings.restore(c, snap)
+        undoSnapshot = null
+        undoLabel = ""
+        return "تم التراجع"
+    }
+
     /** Runs one command through the policy. Used by the agent and by the terminal screen. */
     fun runShell(cmd: String, maxChars: Int = 1200): String {
         val tokens = ShellPolicy.tokenize(cmd)
@@ -295,7 +320,7 @@ Rules: Never enter passwords or payment details, never send money or messages un
             if (stop) { say("⏹ اتوقف"); return }
             if (action == "done") { say("✅ " + j.optString("message", "تم")); return }
             if (action == "fail") { say("🛑 " + j.optString("message", "مقدرتش")); return }
-            if (action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs") { history.add("$step. $action → not possible: only shell commands exist. Use shell or answer fail"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
+            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs") { history.add("$step. $action → not possible: only shell commands exist. Use shell or answer fail"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
             val result: String
             val desc: String
             if (action == "script") {
@@ -334,6 +359,21 @@ Rules: Never enter passwords or payment details, never send money or messages un
                 result = listApps(j.optString("filter")); desc = "list_apps"
             } else if (action == "now_playing") {
                 result = nowPlaying(); desc = "now_playing"
+            } else if (AppSettings.ACTIONS.contains(action)) {
+                val ctx = appCtx
+                if (ctx == null) { result = "error: no context"; desc = action }
+                else {
+                    val snap = AppSettings.snapshot(ctx)
+                    val r = AppSettings.execute(ctx, action, j)
+                    result = r
+                    val op = j.optString("op").trim()
+                    desc = if (op.isEmpty()) action else "$action $op"
+                    if (r.startsWith("ok") && action != "get_state") {
+                        undoSnapshot = snap
+                        undoLabel = r.removePrefix("ok: ").substringBefore("\n").trim()
+                        onSettingsChanged?.invoke(undoLabel)
+                    }
+                }
             } else {
                 result = shell(j.optString("command"))
                 desc = "shell `${j.optString("command")}`"

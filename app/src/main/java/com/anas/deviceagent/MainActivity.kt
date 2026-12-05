@@ -137,6 +137,26 @@ class MainActivity : Activity() {
         val agentPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         agentPanel.addView(ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, -2))
         agentPanel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val resCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val resText = TextView(this).apply { textSize = 14f }
+        val undoBtn = Button(this).apply {
+            text = "تراجع"
+            setOnClickListener {
+                val r = Agent.undoLast(this@MainActivity)
+                resText.text = r
+                visibility = View.GONE
+                refreshStudyUi()
+                refresh()
+            }
+        }
+        resCard.addView(resText, LinearLayout.LayoutParams(0, -2, 1f))
+        resCard.addView(undoBtn)
+        agentPanel.addView(resCard)
         agentPanel.addView(row2)
 
         // ---- terminal panel
@@ -254,18 +274,9 @@ class MainActivity : Activity() {
         }
         val studyBtn = Button(this@MainActivity)
         val pauseBtn = Button(this@MainActivity)
-        fun refreshStudy() {
-            val st = StudyTimer.session(this@MainActivity)
-            studyBtn.text = when {
-                st == null -> "ابدأ جلسة ${StudyTimer.duration(this@MainActivity)} دقيقة"
-                st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
-                st.paused -> "جلسة موقوفة · باقي ${st.clock()} — اضغط للمسح"
-                else -> "خلصت الجلسة — اضغط للمسح"
-            }
-            pauseBtn.text = if (st != null && st.paused) "استكمال الجلسة" else "إيقاف مؤقت"
-            pauseBtn.isEnabled = st != null && (st.running || st.paused)
-            pauseBtn.alpha = if (pauseBtn.isEnabled) 1f else 0.4f
-        }
+        studyBtnView = studyBtn
+        pauseBtnView = pauseBtn
+        fun refreshStudy() { refreshStudyUi() }
         val wpPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(40))
@@ -331,6 +342,7 @@ class MainActivity : Activity() {
                 refreshStudy()
             }
             refreshStudy()
+            studyDurView = studyDurBtn
             addView(studyDurBtn); addView(studyBtn); addView(pauseBtn)
             addView(android.widget.CheckBox(this@MainActivity).apply {
                 text = "الكبسولة تظهر على شاشة القفل (المذاكرة والامتحان وعدم الإزعاج والنوم)"
@@ -549,6 +561,15 @@ class MainActivity : Activity() {
         root.addView(termPanel, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(wpScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        Agent.onSettingsChanged = { label ->
+            runOnUiThread {
+                resText.text = label
+                undoBtn.visibility = View.VISIBLE
+                resCard.visibility = View.VISIBLE
+                refreshStudyUi()
+                refresh()
+            }
+        }
         try {
             Shizuku.addBinderReceivedListenerSticky(binderListener)
             Shizuku.addBinderDeadListener(deadListener)
@@ -642,6 +663,25 @@ class MainActivity : Activity() {
         }
     }
 
+    private var studyDurView: Button? = null
+    private var studyBtnView: Button? = null
+    private var pauseBtnView: Button? = null
+
+    /** Keeps the study buttons honest when the agent changes the timer, not the panel. */
+    private fun refreshStudyUi() {
+        val st = StudyTimer.session(this)
+        studyBtnView?.text = when {
+            st == null -> "ابدأ جلسة ${StudyTimer.duration(this)} دقيقة"
+            st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
+            st.paused -> "جلسة موقوفة · باقي ${st.clock()} — اضغط للمسح"
+            else -> "خلصت الجلسة — اضغط للمسح"
+        }
+        pauseBtnView?.text = if (st != null && st.paused) "استكمال الجلسة" else "إيقاف مؤقت"
+        pauseBtnView?.isEnabled = st != null && (st.running || st.paused)
+        pauseBtnView?.alpha = if (pauseBtnView?.isEnabled == true) 1f else 0.4f
+        studyDurView?.text = "مدة الجلسة: ${StudyTimer.duration(this)} دقيقة (اضغط للتغيير)"
+    }
+
     private fun refresh() {
         val shz = when {
             Sh.granted() -> "✅ Shizuku"
@@ -650,6 +690,7 @@ class MainActivity : Activity() {
         }
         status.text = shz + "\n" + "الإصدار " + buildId()
         stopBtn.isEnabled = Agent.running
+        studyDurView?.text = "مدة الجلسة: ${StudyTimer.duration(this)} دقيقة (اضغط للتغيير)"
         val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val lis = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
         wpStatus.text = (if (audio) "✅ إذن الصوت" else "⚠️ إذن الصوت ناقص") + "\n" +

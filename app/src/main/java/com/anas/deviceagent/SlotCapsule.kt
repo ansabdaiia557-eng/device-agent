@@ -239,13 +239,13 @@ object CapsuleDraw {
                 frac = s?.progress ?: 0f; color = BLUE
                 if (paused) { ringDim = 0.55f; valueDim = 0.75f }
                 title = if (paused) "موقوف" else "مذاكرة"
-                sub = if (paused) "من الإعدادات" else "جلسة ${s?.minutes ?: 25} دقيقة"
-                value = s?.clock() ?: "25:00"; hint = "متبقي"
+                sub = if (paused) "من الإعدادات" else "جلسة ${s?.minutes ?: StudyTimer.duration(ctx)} دقيقة"
+                value = s?.clock() ?: "${StudyTimer.duration(ctx)}:00"; hint = "متبقي"
             }
             SlotState.STUDY_DONE -> {
                 frac = 1f; color = GREEN
                 title = "خلصت! أحسنت"; titleSize0 = 32f; titleMin = 20f
-                sub = "أنجزت جلسة ${s?.minutes ?: 25} دقيقة"; subMin = 13f
+                sub = "أنجزت جلسة ${s?.minutes ?: StudyTimer.duration(ctx)} دقيقة"; subMin = 13f
                 hint = "اضغط للإغلاق"; hintSize = 17f; rightGap = Slot.HINT_GAP
             }
             SlotState.EXAM -> {
