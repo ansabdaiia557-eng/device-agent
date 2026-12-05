@@ -173,20 +173,22 @@ object UserPhoto {
     private class Place(val s: Float, val dx: Float, val dy: Float)
 
     /**
-     * Where the photo sits in the frame: scaled to cover, then shifted so the person's own
-     * centre lands on the middle of the screen, zooming only as much as that needs so the
-     * frame stays covered. Vertically it stays centred.
+     * Where the photo sits in the frame: scaled just enough to cover it, then shifted so the
+     * person's own centre lands on the middle of the screen. The shift never leaves the photo,
+     * so the frame is filled by the photo alone: no filler, no stretching, nothing repeated.
+     * Vertically it stays centred.
      */
     private fun place(work: Bitmap, mx0: Int, mx1: Int): Place {
         val ww = work.width.toFloat()
         val wh = work.height.toFloat()
-        val s0 = Math.max(W / ww, H / wh)
+        val s = Math.max(W / ww, H / wh)          // cover the frame, nothing more
         val cx = (((mx0 + mx1) / 2f) + 0.5f) * (ww / S2)
-        var s = s0
-        if (cx > 0.5f) s = Math.max(s, W / (2f * cx))
-        if (ww - cx > 0.5f) s = Math.max(s, W / (2f * (ww - cx)))
-        if (s > s0 * 3f) s = s0 * 3f
-        return Place(s, s * cx - W / 2f, (H - wh * s) / 2f)
+        // the offset that puts his own centre in the middle of the screen, kept inside the
+        // photo so the frame is only ever filled with the photo itself
+        var dx = W / 2f - s * cx
+        val lo = W - ww * s
+        if (lo > 0f) dx = 0f else dx = dx.coerceIn(lo, 0f)
+        return Place(s, dx, (H - wh * s) / 2f)
     }
 
     /**
@@ -203,13 +205,7 @@ object UserPhoto {
         val dw = work.width * s
         val dh = work.height * s
         val p = Paint(Paint.FILTER_BITMAP_FLAG)
-        val left = -pl.dx
-        val right = (pl.dx + W) - dw
-        // A band the photo does not reach is filled with the photo's own edge, stretched and
-        // softened: no empty edge, no border line, and nothing repeated.
-        if (left > 0.5f) band(cv, work, true, 0f, left, s, p)
-        if (right > 0.5f) band(cv, work, false, dw - pl.dx, right, s, p)
-        cv.drawBitmap(work, null, RectF(-pl.dx, -pl.dy, -pl.dx + dw, -pl.dy + dh), p)
+        cv.drawBitmap(work, null, RectF(pl.dx, pl.dy, pl.dx + dw, pl.dy + dh), p)
         // darken this layer only, never what is drawn above it
         p.colorFilter = PorterDuffColorFilter(Color.rgb(150, 154, 162), PorterDuff.Mode.MULTIPLY)
         p.shader = LinearGradient(0f, 0f, 0f, H * 0.62f,
@@ -256,19 +252,6 @@ object UserPhoto {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(a, 0, w, 0, 0, w, h)
         return out
-    }
-
-    /** Stretches one edge column of the photo across a gap and softens it vertically. */
-    private fun band(cv: Canvas, work: Bitmap, fromLeft: Boolean, x: Float, w: Float, s: Float, p: Paint) {
-        try {
-            val col = 2
-            val sx = if (fromLeft) 0 else Math.max(0, work.width - col)
-            val strip = Bitmap.createBitmap(work, sx, 0, Math.min(col, work.width), work.height)
-            val soft = Bitmap.createScaledBitmap(strip, Math.max(1, col), Math.max(8, work.height / 8), true)
-            cv.drawBitmap(soft, null, RectF(x, 0f, x + w, H.toFloat()), p)
-            if (strip !== soft) strip.recycle()
-            soft.recycle()
-        } catch (e: Throwable) {}
     }
 
     /** Decodes, applies the EXIF rotation and keeps it small enough to work on. */
