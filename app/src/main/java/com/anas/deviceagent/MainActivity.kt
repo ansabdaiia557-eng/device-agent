@@ -43,7 +43,7 @@ class MainActivity : Activity() {
 
     /** which screen is showing, and the stack behind it */
     internal var screenKey: String = "chat"
-    private val backStack = ArrayList<String>()
+    internal val backStack = ArrayList<String>()
 
     // live handles the screens and the agent run need
     internal var chatBox: LinearLayout? = null
@@ -62,6 +62,9 @@ class MainActivity : Activity() {
     internal var statusView: TextView? = null
     internal var provStateView: TextView? = null
 
+    /** what the setup screen's verify button last said, so a rebuild keeps it */
+    internal var lastVerify: String? = null
+
     internal var pendingLocal: String? = null
     private var pendingShell: String? = null
 
@@ -77,6 +80,8 @@ class MainActivity : Activity() {
         super.onCreate(b)
         prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
         Chat.load(this)
+        // first open after installing: the setup screen, and only then
+        if (!prefs.getBoolean("setup_done", false)) screenKey = "setup"
         window.statusBarColor = Ui.BG_TOP
         window.navigationBarColor = Ui.BG_BOT
         try {
@@ -114,6 +119,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- navigation
 
     private fun viewFor(k: String): View = when (k) {
+        "setup" -> screenSetup()
         "chat" -> screenChat()
         "terminal" -> screenTerminal()
         "wallpaper" -> screenWallpaper()

@@ -234,8 +234,18 @@ internal fun MainActivity.screenSettings(): View {
     card.addView(Ui.txt(c, "التلقائي بيجرّب المزود الأول، ولو وقع بيروح للتاني لوحده.", 11.5f, Ui.FAINT))
     body.addView(card)
 
-    // provider 2
-    body.addView(Ui.section(c, "المزود الاحتياطي"))
+    // ------------------------------------------------ the two halves of settings
+    val sec = prefs.getString("settings_sec", "main") ?: "main"
+    body.addView(Ui.seg(c, listOf("الشاشة الرئيسية", "شاشة القفل"), if (sec == "lock") 1 else 0) { i ->
+        prefs.edit().putString("settings_sec", if (i == 1) "lock" else "main").apply()
+        rebuild()
+    }, lpTop(c, 16))
+
+    val mainBox = Ui.col(c)
+    val lockBox = Ui.col(c)
+
+    // ------------------------------------------------ main screen
+    mainBox.addView(Ui.section(c, "المزود الاحتياطي"))
     val alt = Ui.card(c, 16)
     val base3 = Ui.field(c, "Base URL (اختياري)", prefs.getString("base3", "") ?: "")
     val model3 = Ui.field(c, "Model", prefs.getString("model3", "") ?: "")
@@ -252,31 +262,41 @@ internal fun MainActivity.screenSettings(): View {
         toast("تم")
         rebuild()
     }, Ui.lpFull(c))
-    body.addView(alt, lpTop(c))
+    mainBox.addView(alt, lpTop(c))
 
-    // ------------------------------------------------ grouped sections
-    body.addView(Ui.section(c, "شاشة القفل"))
-    body.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c))
-    body.addView(Ui.row(c, "الخلفية", "المشاهد والستايل") { go("wallpaper") }, lpTop(c))
-    body.addView(Ui.row(c, "الكبسولة", "القفل + Always-On") { go("capsule") }, lpTop(c))
-    body.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
+    mainBox.addView(Ui.section(c, "التهيئة"))
+    mainBox.addView(Ui.row(c, "التهيئة والصلاحيات", run {
+        val miss = missingEssentials().size
+        if (miss == 0) "كل الأساسيات موجودة" else "ناقص $miss من الأساسيات"
+    }) { go("setup") }, lpTop(c))
 
-    body.addView(Ui.section(c, "المذاكرة والوقت"))
-    body.addView(Ui.row(c, "مدة المذاكرة", "${StudyTimer.duration(this)} دقيقة") { go("study") }, lpTop(c))
-    body.addView(Ui.row(c, "الامتحانات", "${Exams.all(this).size} امتحان") { go("exams") }, lpTop(c))
-    body.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
+    mainBox.addView(Ui.section(c, "المذاكرة"))
+    mainBox.addView(Ui.row(c, "مدة المذاكرة", "${StudyTimer.duration(this)} دقيقة") { go("study") }, lpTop(c))
+    mainBox.addView(Ui.row(c, "الامتحانات", "${Exams.all(this).size} امتحان") { go("exams") }, lpTop(c))
 
-    body.addView(Ui.section(c, "الإشعارات والطاقة"))
-    body.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
-    body.addView(Ui.row(c, "عدم الإزعاج", "بيتقري من النظام") { go("notif") }, lpTop(c))
+    mainBox.addView(Ui.section(c, "الإشعارات"))
+    mainBox.addView(Ui.row(c, "عدم الإزعاج", "بيتقري من النظام") { go("notif") }, lpTop(c))
 
-    body.addView(Ui.section(c, "عن التطبيق"))
+    mainBox.addView(Ui.section(c, "عن التطبيق"))
     val about = Ui.card(c, 16)
     about.addView(Ui.keyValue(c, "الإصدار", buildId()))
     about.addView(Ui.keyValue(c, "Shizuku", shizukuLine()))
     about.addView(Ui.space(c, 10))
     about.addView(Ui.ghost(c, "ربط Shizuku") { requestShizuku() }, Ui.lpFull(c))
-    body.addView(about, lpTop(c))
+    mainBox.addView(about, lpTop(c))
+
+    // ------------------------------------------------ lock screen
+    lockBox.addView(Ui.section(c, "شاشة القفل"))
+    lockBox.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c))
+    lockBox.addView(Ui.row(c, "الخلفية", "المشاهد والستايل") { go("wallpaper") }, lpTop(c))
+    lockBox.addView(Ui.row(c, "الكبسولة", "القفل + Always-On") { go("capsule") }, lpTop(c))
+    lockBox.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
+
+    lockBox.addView(Ui.section(c, "الشاشة والوقت"))
+    lockBox.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
+    lockBox.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
+
+    body.addView(if (sec == "lock") lockBox else mainBox)
     return root
 }
 
