@@ -23,14 +23,32 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk DeviceAgent.apk
+      # prove the file we are about to hand out is signed and whole, every time:
+      # a corrupted or re-written APK fails here instead of on his phone
+      - name: Verify the APK is signed and whole
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$BT" ] || [ ! -x "$BT/apksigner" ]; then
+            yes | sdkmanager "build-tools;34.0.0" > /dev/null 2>&1
+            BT="$ANDROID_HOME/build-tools/34.0.0"
+          fi
+          "$BT/apksigner" verify --print-certs --verbose DeviceAgent.apk
+          unzip -t DeviceAgent.apk > /dev/null
+          sha256sum DeviceAgent.apk | tee DeviceAgent.apk.sha256
+          echo "--- certificate and digest above; this is the file that ships ---"
       - uses: actions/upload-artifact@v4
         with:
           name: DeviceAgent
-          path: DeviceAgent.apk
+          path: |
+            DeviceAgent.apk
+            DeviceAgent.apk.sha256
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: device-agent-v${{ github.run_number }}
           name: Device Agent v${{ github.run_number }}
-          files: DeviceAgent.apk
+          files: |
+            DeviceAgent.apk
+            DeviceAgent.apk.sha256
           target_commitish: ${{ github.sha }}
