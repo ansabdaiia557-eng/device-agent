@@ -141,14 +141,14 @@ class MainActivity : Activity() {
         val agentPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         agentPanel.addView(ScrollView(this).apply { addView(panel) }, LinearLayout.LayoutParams(-1, -2))
         agentPanel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val resCard = LinearLayout(this).apply {
+        resCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        val resText = TextView(this).apply { textSize = 14f }
-        val undoBtn = Button(this).apply {
+        resText = TextView(this).apply { textSize = 14f }
+        undoBtn = Button(this).apply {
             text = "تراجع"
             setOnClickListener {
                 val r = Agent.undoLast(this@MainActivity)
@@ -732,6 +732,9 @@ class MainActivity : Activity() {
 
     private var examBoxView: LinearLayout? = null
     private var photoStatusView: TextView? = null
+    private lateinit var resCard: LinearLayout
+    private lateinit var resText: TextView
+    private lateinit var undoBtn: Button
     private var photoPreview: ImageView? = null
 
     /** Rebuilds the exam rows from the same store the agent writes and the capsule reads. */
