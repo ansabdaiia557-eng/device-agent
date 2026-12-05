@@ -23,9 +23,10 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk DeviceAgent.apk
-      # prove the file we are about to hand out is signed and whole, every time:
-      # a corrupted or re-written APK fails here instead of on his phone
-      - name: Verify the APK is signed and whole
+      # Sign the exact file we ship with v1, v2 and v3, aligned before signing and
+      # never touched afterwards. His installer rejected a v2-only file, so every
+      # scheme Android understands is present from now on.
+      - name: Sign with v1 + v2 + v3, align, and prove it
         run: |
           set -e
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)
@@ -33,10 +34,23 @@ jobs:
             yes | sdkmanager "build-tools;34.0.0" > /dev/null 2>&1
             BT="$ANDROID_HOME/build-tools/34.0.0"
           fi
-          "$BT/apksigner" verify --print-certs --verbose DeviceAgent.apk
+          "$BT/zipalign" -p -f 4 DeviceAgent.apk DeviceAgent.aligned.apk
+          "$BT/apksigner" sign --ks device-agent.keystore --ks-pass pass:deviceagent \
+            --key-pass pass:deviceagent --ks-key-alias deviceagent \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out DeviceAgent.signed.apk DeviceAgent.aligned.apk
+          mv DeviceAgent.signed.apk DeviceAgent.apk
+          rm -f DeviceAgent.aligned.apk
+          echo "--- alignment after signing"
+          "$BT/zipalign" -c -v 4 DeviceAgent.apk | tail -2
+          echo "--- signature"
+          "$BT/apksigner" verify --verbose --print-certs DeviceAgent.apk | tee /tmp/verify.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/verify.txt
           unzip -t DeviceAgent.apk > /dev/null
           sha256sum DeviceAgent.apk | tee DeviceAgent.apk.sha256
-          echo "--- certificate and digest above; this is the file that ships ---"
+          echo "--- v1, v2 and v3 all true; this is the file that ships ---"
       - uses: actions/upload-artifact@v4
         with:
           name: DeviceAgent

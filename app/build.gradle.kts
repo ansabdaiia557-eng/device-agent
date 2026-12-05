@@ -19,6 +19,11 @@ android {
             storePassword = "deviceagent"
             keyAlias = "deviceagent"
             keyPassword = "deviceagent"
+            // sign with every scheme Android understands, so an installer that is
+            // picky about one of them still has another to fall back on
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     // his phone is arm64 (realme 7 Pro); shipping the other CPU architectures

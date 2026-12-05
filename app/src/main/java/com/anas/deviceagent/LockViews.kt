@@ -929,7 +929,8 @@ class LockBatteryView(ctx: Context) : View(ctx) {
     private var carrier = ""; private var sig = -1; private var wifi = -1
     private val h = android.os.Handler(android.os.Looper.getMainLooper())
     private var running = false
-    private val poll = object : Runnable { override fun run() { if (!running) return; readNet(); invalidate(); h.postDelayed(this, 5000L) } }
+    // Only redraw when something actually changed: the read is cheap, the draw is not.
+    private val poll = object : Runnable { override fun run() { if (!running) return; if (readNet()) invalidate(); h.postDelayed(this, 10000L) } }
     fun start() { if (running) return; running = true; h.post(poll) }
     fun stop() { running = false; h.removeCallbacks(poll) }
     private val rx = object : android.content.BroadcastReceiver() {
@@ -942,7 +943,8 @@ class LockBatteryView(ctx: Context) : View(ctx) {
         val st = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
         charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
     }
-    private fun readNet() {
+    private fun readNet(): Boolean {
+        val wasCarrier = carrier; val wasSig = sig; val wasWifi = wifi
         try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
             carrier = tm.networkOperatorName ?: ""
@@ -958,6 +960,7 @@ class LockBatteryView(ctx: Context) : View(ctx) {
                 wifi = android.net.wifi.WifiManager.calculateSignalLevel(rssi, 4)
             }
         } catch (e: Throwable) { wifi = -1 }
+        return carrier != wasCarrier || sig != wasSig || wifi != wasWifi
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

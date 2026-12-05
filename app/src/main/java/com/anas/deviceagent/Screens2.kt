@@ -123,6 +123,27 @@ internal fun MainActivity.screenSettings(): View {
     }
     presetScroll.addView(presetRow)
     card.addView(presetScroll)
+    card.addView(Ui.space(c, 10))
+
+    // straight to that provider's key page, in the browser, without leaving the flow
+    val keyPage = when (curPreset) {
+        "groq" -> "https://console.groq.com/keys"
+        "openrouter" -> "https://openrouter.ai/keys"
+        "gemini" -> "https://aistudio.google.com/app/apikey"
+        else -> ""
+    }
+    if (keyPage.isNotBlank()) {
+        val link = Ui.txt(c, "هات مفتاحك من هنا ↗", 13f, Ui.BLUE, true).apply {
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            isClickable = true
+            setOnClickListener {
+                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(keyPage))) }
+                catch (e: Throwable) { toast("مفيش متصفح") }
+            }
+            Ui.press(this, 0.97f)
+        }
+        card.addView(link, Ui.lpFull(c))
+    }
     card.addView(Ui.space(c, 12))
 
     val baseField = Ui.field(c, "Base URL", prefs.getString("base2", "") ?: "")
@@ -161,25 +182,57 @@ internal fun MainActivity.screenSettings(): View {
 
     val fetchedHost = Ui.col(c)
     card.addView(fetchedHost, Ui.lpFull(c))
-    val fetchBtn = Ui.ghost(c, "جلب قائمة الموديلات من المزود") {
+    val modelHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    var pending: Runnable? = null
+    fun loadModels(fromTyping: Boolean) {
+        val keyNow = keyField.text.toString().trim()
+        val baseNow = baseField.text.toString().trim()
         fetchedHost.removeAllViews()
-        fetchedHost.addView(Ui.txt(c, "بجيب القائمة…", 12.5f, Ui.DIM).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
+        if (baseNow.isBlank() || keyNow.isBlank()) {
+            if (!fromTyping) fetchedHost.addView(Ui.txt(c, "حط الـ Base URL والمفتاح الأول", 12.5f, Ui.AMBER).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
+            return
+        }
+        fetchedHost.addView(Ui.txt(c, "بجيب قائمة الموديلات…", 12.5f, Ui.DIM).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
         Thread {
-            val r = try { "ok|" + fetchModels(baseField.text.toString(), keyField.text.toString().ifBlank { prefs.getString("key2", "") ?: "" }).joinToString("\n") }
+            val r = try { "ok|" + fetchModels(baseNow, keyNow).joinToString("\n") }
                     catch (e: Throwable) { "error|${e.message?.take(160) ?: "فشل"}" }
             runOnUiThread {
                 fetchedHost.removeAllViews()
                 if (r.startsWith("ok|")) {
                     val list = r.removePrefix("ok|").split("\n").filter { it.isNotBlank() }
-                    if (list.isEmpty()) fetchedHost.addView(Ui.txt(c, "المزود رجّع قائمة فاضية", 12.5f, Ui.AMBER))
-                    list.take(40).forEach { id -> fetchedHost.addView(modelRow(id, id == prefs.getString("model2", ""))) }
+                    if (list.isEmpty()) {
+                        fetchedHost.addView(Ui.txt(c, "المزود رجّع قائمة فاضية — يمكن المفتاح مش مفعّل للموديلات", 12.5f, Ui.AMBER).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
+                    } else {
+                        fetchedHost.addView(Ui.txt(c, "${list.size} موديل متاح — اختار واحد", 11.5f, Ui.FAINT).apply { setPadding(dp(2), dp(4), dp(2), dp(6)) })
+                        list.take(40).forEach { id -> fetchedHost.addView(modelRow(id, id == prefs.getString("model2", ""))) }
+                    }
                 } else {
-                    fetchedHost.addView(Ui.txt(c, r.removePrefix("error|"), 12.5f, Ui.RED))
+                    val msg = r.removePrefix("error|")
+                    val why = when {
+                        msg.contains("401") || msg.contains("403") -> "المفتاح مرفوض ($msg)"
+                        msg.contains("404") -> "العنوان مش فيه /models — اتأكد من الـ Base URL ($msg)"
+                        msg.contains("UnknownHost") || msg.contains("timeout") || msg.contains("Timeout") -> "مفيش اتصال ($msg)"
+                        else -> "فشل جلب القائمة: $msg"
+                    }
+                    fetchedHost.addView(Ui.txt(c, why, 12.5f, Ui.RED).apply { setPadding(dp(2), dp(6), dp(2), dp(6)) })
                 }
             }
         }.start()
     }
-    card.addView(fetchBtn, Ui.lpFull(c))
+    // typing or pasting a key fetches the list by itself; no extra button to find
+    val watcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, cc: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, cc: Int) {}
+        override fun afterTextChanged(s: Editable?) {
+            pending?.let { modelHandler.removeCallbacks(it) }
+            val r = Runnable { loadModels(true) }
+            pending = r
+            modelHandler.postDelayed(r, 700)
+        }
+    }
+    keyField.addTextChangedListener(watcher)
+    baseField.addTextChangedListener(watcher)
+    card.addView(Ui.ghost(c, "تحديث القائمة") { loadModels(false) }, Ui.lpFull(c))
     card.addView(Ui.space(c, 12))
 
     // key with show/hide
