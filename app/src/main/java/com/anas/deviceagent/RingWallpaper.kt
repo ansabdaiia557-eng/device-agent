@@ -584,6 +584,8 @@ class RingWallpaper : WallpaperService() {
 
         private fun step() {
             if (!visible || !surfaceAlive) return
+            // Home screen only, as far as the app can own it: no frames while the lock is up.
+            if (WpGate.locked(this@RingWallpaper)) { h.postDelayed(tick, 1200L); return }
             applyScale(NotifState.locked(this@RingWallpaper))
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@RingWallpaper, System.currentTimeMillis())

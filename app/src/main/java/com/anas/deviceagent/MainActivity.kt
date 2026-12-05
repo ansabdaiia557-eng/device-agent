@@ -642,6 +642,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickLive(c: Class<*>) {
+        Toast.makeText(this, "في شاشة التفعيل اختار «الشاشة الرئيسية» بس، مش «الرئيسية والقفل»", Toast.LENGTH_LONG).show()
         try {
             startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
                 .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, c)))

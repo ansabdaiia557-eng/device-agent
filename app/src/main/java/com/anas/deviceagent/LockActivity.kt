@@ -167,6 +167,7 @@ class LockActivity : Activity(), SensorEventListener {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         alive = true
+        WpGate.appLockShowing = true
         Cairo.init(this)
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true) } else {
             @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
@@ -319,6 +320,7 @@ class LockActivity : Activity(), SensorEventListener {
     override fun onDestroy() {
         super.onDestroy()
         alive = false
+        WpGate.appLockShowing = false
         LockService.hideShield(0)
         try { unregisterReceiver(rx) } catch (e: Throwable) {}
         if (MediaListener.onChange != null) MediaListener.onChange = null

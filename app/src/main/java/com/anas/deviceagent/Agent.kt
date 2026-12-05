@@ -195,7 +195,10 @@ The user's message may also be a single short command; then one step is enough."
             val s = Math.min(1f, 2000f / Math.max(bmp.width, bmp.height))
             val out = if (s < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
             java.io.File(ctx.filesDir, "wp_base.jpg").outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
-            if (!liveActive(ctx, MusicWallpaper::class.java)) {
+            if (!liveActive(ctx, MusicWallpaper::class.java) && trySetComponent(ctx, MusicWallpaper::class.java)) {
+            return "ok: المشهد بقى $name · اقفل الشاشة وافتحها عشان يظهر"
+        }
+        if (!liveActive(ctx, MusicWallpaper::class.java)) {
                 val opened = openPicker(ctx, MusicWallpaper::class.java)
                 "error: الصورة اتسجلت كأساس بس خلفية الموسيقى مش مفعّلة فمش هتبان" +
                     (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
@@ -221,7 +224,25 @@ The user's message may also be a single short command; then one step is enough."
         n != null && sn != null && n.endsWith(sn)
     } catch (e: Throwable) { false }
 
+    /** The one line the user needs at the moment the system asks him which screens. */
+    private val HOME_ONLY = "في شاشة التفعيل اختار «الشاشة الرئيسية» بس، مش «الرئيسية والقفل»"
+
+    /**
+     * Tries to make the wallpaper the active one without the picker. The target
+     * variant of this API (home vs lock) is not public, and a plain app cannot
+     * hold SET_WALLPAPER_COMPONENT, so this usually fails; when it does work the
+     * component is set for both screens and the freeze in WpGate keeps it off the
+     * lock. Either way the result is read back, never assumed.
+     */
+    private fun trySetComponent(ctx: Context, cls: Class<*>): Boolean = try {
+        android.app.WallpaperManager.getInstance(ctx).setWallpaperComponent(android.content.ComponentName(ctx, cls))
+        liveActive(ctx, cls)
+    } catch (e: Throwable) { false }
+
     private fun openPicker(ctx: Context, cls: Class<*>): Boolean = try {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try { android.widget.Toast.makeText(ctx, HOME_ONLY, android.widget.Toast.LENGTH_LONG).show() } catch (e: Throwable) {}
+        }
         ctx.startActivity(android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
             .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, android.content.ComponentName(ctx, cls))
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -234,12 +255,14 @@ The user's message may also be a single short command; then one step is enough."
         val sc = j.optString("scene").lowercase().trim()
         if (sc.contains("liquid") || sc.contains("سائل")) {
             if (liveActive(ctx, LiquidWallpaper::class.java)) return "ok: مشهد الزجاج السايل شغال"
+            if (trySetComponent(ctx, LiquidWallpaper::class.java)) return "ok: مشهد الزجاج السايل اتفعّل · اقفل الشاشة وافتحها"
             val opened = openPicker(ctx, LiquidWallpaper::class.java)
             return "error: مشهد الزجاج السايل مش هيبان لأن الخلفية الحية مش مفعّلة" +
                 (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
         }
         if (sc.contains("ring") || sc.contains("حلق") || sc.contains("زجاج") || sc.contains("glass")) {
             if (liveActive(ctx, RingWallpaper::class.java)) return "ok: مشهد الحلقة الزجاجية شغال"
+            if (trySetComponent(ctx, RingWallpaper::class.java)) return "ok: مشهد الحلقة الزجاجية اتفعّل · اقفل الشاشة وافتحها"
             val opened = openPicker(ctx, RingWallpaper::class.java)
             return "error: الحلقة الزجاجية مش هيبان لأن الخلفية الحية مش مفعّلة" +
                 (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")

@@ -565,6 +565,8 @@ class LiquidWallpaper : WallpaperService() {
 
         private fun step() {
             if (!visible || !surfaceAlive) return
+            // Home screen only, as far as the app can own it: no frames while the lock is up.
+            if (WpGate.locked(this@LiquidWallpaper)) { h.postDelayed(tick, 1200L); return }
             applyScale(NotifState.locked(this@LiquidWallpaper))
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val playing = MusicGate.playing(this@LiquidWallpaper, System.currentTimeMillis())
