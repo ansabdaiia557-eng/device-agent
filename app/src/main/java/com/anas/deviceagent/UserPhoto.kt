@@ -44,6 +44,13 @@ object UserPhoto {
     private const val CENTER_X = 356f
     private const val MAX_ZOOM = 3f
 
+    private const val BAD_CUT =
+        "error: مقدرتش أقص الشخص من الصورة دي نضيف، فمش هحطها. شاشة القفل زي ما هي · " +
+            "جرّب صورة فيها شخص واحد واضح والخلفية فاضية وراه"
+    private const val REJECT_WHOLE =
+        "مقدرتش أفصل شخص عن الخلفية في الصورة دي (القص طلع الصورة كلها) فمش هحطها. " +
+            "شاشة القفل زي ما هي · جرّب صورة فيها شخص والخلفية باينة حواليه"
+
     fun cutFile(c: Context) = File(c.filesDir, CUT)
     fun exists(c: Context) = cutFile(c).length() > 0L
 
@@ -82,9 +89,14 @@ object UserPhoto {
         val work = try { upright(bytes) } catch (e: Throwable) {
             return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
         }
-        val mask = try { chain(c, work) } catch (e: Throwable) {
+        val cut = try { chain(c, work) } catch (e: Throwable) {
             return "error: القص محصلش (${e.javaClass.simpleName}: ${e.message?.take(60)})"
-        } ?: return "error: مالقيتش شخص في الصورة، جرّب صورة حقيقية فيها شخص واضح"
+        } ?: return BAD_CUT
+        val mask = cut.alpha
+        // Stage three found something that was not him attached to the mask.
+        if (cut.junk > 0.03f)
+            return "error: القص لقط حتت مش من الشخص (${(cut.junk * 100).toInt()}% من القص) فمش هحطها. " +
+                "شاشة القفل زي ما هي · جرّب صورة الخلفية فيها فاضية وراه"
 
         // A mask that came out as the whole picture is not a person: refuse it rather
         // than pasting the entire photo over the clock.
@@ -109,6 +121,8 @@ object UserPhoto {
         val layer = try { fit(work, mask, mx0, my0, mx1, my1) } catch (e: Throwable) {
             return "error: التركيب فشل (${e.javaClass.simpleName})"
         }
+        // Final checker: the finished layer is measured before anything is applied.
+        verify(layer)?.let { return it }
         return try {
             cutFile(c).outputStream().use { layer.compress(Bitmap.CompressFormat.WEBP, 95, it) }
             if (!exists(c)) return "error: الملف مش موجود بعد الحفظ"
@@ -196,7 +210,9 @@ object UserPhoto {
      *     piece (this is what throws away a bright roof line or a drain grate that a
      *     single model grabbed), fills holes inside the person and drops stray specks.
      */
-    private fun chain(c: Context, src: Bitmap): FloatArray? {
+    private class Cut(val alpha: FloatArray, val junk: Float)
+
+    private fun chain(c: Context, src: Bitmap): Cut? {
         val rough = infer(c, MODEL_ROUGH, S1, src,
             floatArrayOf(0.485f, 0.456f, 0.406f), floatArrayOf(0.229f, 0.224f, 0.225f), true)
         // the rough mask, at the finer resolution, used only to say where the subject is
@@ -227,7 +243,7 @@ object UserPhoto {
     }
 
     /** Keeps the biggest connected piece, fills the holes inside it, drops the rest. */
-    private fun clean(a: FloatArray, size: Int): FloatArray {
+    private fun clean(a: FloatArray, size: Int): Cut {
         val n = size * size
         val solid = BooleanArray(n)
         for (i in 0 until n) solid[i] = a[i] > 0.5f
@@ -255,7 +271,7 @@ object UserPhoto {
             }
             if (count > bestCount) { bestCount = count; best = cur }
         }
-        if (best == 0) return FloatArray(n)
+        if (best == 0) return Cut(FloatArray(n), 1f)
         val keep = BooleanArray(n)
         for (i in 0 until n) keep[i] = label[i] == best
         // holes: everything not reachable from the border without crossing the person
@@ -281,11 +297,82 @@ object UserPhoto {
             if (y < size - 1 && !keep[p + size] && !outside[p + size]) { outside[p + size] = true; stack[sp++] = p + size }
         }
         val out = FloatArray(n)
+        var solidCount = 0
+        var keptCount = 0
+        var filled = 0
         for (i in 0 until n) {
-            if (keep[i]) out[i] = a[i]
-            else if (!outside[i]) out[i] = 0.9f      // a hole inside him is him
+            if (solid[i]) solidCount++
+            if (keep[i]) { out[i] = a[i]; keptCount++ }
+            else if (!outside[i]) { out[i] = 0.9f; filled++ }   // a hole inside him is him
         }
-        return out
+        val junk = if (solidCount == 0) 1f else (solidCount - keptCount - filled).toFloat() / solidCount
+        return Cut(out, junk)
+    }
+
+    /**
+     * Final checker. It is not another model: it measures the finished person layer with
+     * plain arithmetic on the alpha channel, on the device, before the photo is applied.
+     * It catches an empty cut, a cut that is nearly the whole frame, a cut that cannot be
+     * one standing person, and leftover pieces that are not part of him.
+     * Returns null when the layer is fine, or the message to show instead of applying it.
+     */
+    private fun verify(layer: Bitmap): String? {
+        val px = IntArray(W * H)
+        layer.getPixels(px, 0, W, 0, 0, W, H)
+        val solid = BooleanArray(W * H)
+        var kept = 0
+        var x0 = W; var y0 = H; var x1 = -1; var y1 = -1
+        for (y in 0 until H) for (x in 0 until W) {
+            if ((px[y * W + x] ushr 24) <= 40) continue
+            solid[y * W + x] = true
+            kept++
+            if (x < x0) x0 = x
+            if (x > x1) x1 = x
+            if (y < y0) y0 = y
+            if (y > y1) y1 = y
+        }
+        val cov = kept.toFloat() / (W * H)
+        if (kept < 2000 || cov < 0.01f) return BAD_CUT
+        if (cov > 0.55f) return "error: " + REJECT_WHOLE
+        val bw = (x1 - x0 + 1).toFloat()
+        val bh = (y1 - y0 + 1).toFloat()
+        if (bw / W > 0.9f && bh / H > 0.9f) return "error: " + REJECT_WHOLE
+        // a standing person is clearly taller than wide, and does not fill his box like a slab
+        if (bh / bw < 1.1f || bh / bw > 9f) return "error: " + REJECT_WHOLE
+        val solidity = kept / (bw * bh)
+        if (solidity > 0.92f) return "error: " + REJECT_WHOLE
+        // cut off by the frame: he would show up headless or with no feet
+        var topRow = 0; var botRow = 0
+        for (x in 0 until W) { if (solid[x]) topRow++; if (solid[(H - 1) * W + x]) botRow++ }
+        if (topRow > W * 0.02f || botRow > W * 0.02f)
+            return "error: الشخص طالع بره الكادر (مقطوع من فوق أو من تحت) فمش هحطه. " +
+                "شاشة القفل زي ما هي · جرّب صورة فيها الشخص كامل"
+        // more than one big piece means several things were cut, not one person
+        val label = IntArray(W * H)
+        val stack = IntArray(W * H)
+        var pieces = 0
+        for (start in 0 until W * H) {
+            if (!solid[start] || label[start] != 0) continue
+            var sp = 0
+            stack[sp++] = start
+            label[start] = 1
+            var count = 0
+            while (sp > 0) {
+                val p = stack[--sp]
+                count++
+                val x = p % W
+                val y = p / W
+                if (x > 0 && solid[p - 1] && label[p - 1] == 0) { label[p - 1] = 1; stack[sp++] = p - 1 }
+                if (x < W - 1 && solid[p + 1] && label[p + 1] == 0) { label[p + 1] = 1; stack[sp++] = p + 1 }
+                if (y > 0 && solid[p - W] && label[p - W] == 0) { label[p - W] = 1; stack[sp++] = p - W }
+                if (y < H - 1 && solid[p + W] && label[p + W] == 0) { label[p + W] = 1; stack[sp++] = p + W }
+            }
+            if (count > kept * 0.02f) pieces++
+        }
+        if (pieces > 1)
+            return "error: القص طلع أكتر من حتة واحدة، يعني مش شخص واحد نضيف، فمش هحطه. " +
+                "شاشة القفل زي ما هي · جرّب صورة فيها شخص واحد والخلفية فاضية"
+        return null
     }
 
     private fun sampleMask(mask: FloatArray, mx: Float, my: Float): Float {
