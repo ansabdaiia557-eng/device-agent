@@ -22,65 +22,31 @@ object LockAssets {
         photo = null; cut = null; glow = null; blurP = null; blurPC = null; glassP = null; glassPC = null
     }
 
-    /** Cheap: just the photo, so the cover overlay and window background can show it right away. */
+    /** There is no background photo any more: the lock screen is the app's own dark surface. */
     @Synchronized fun quickPhoto(ctx: Context) {
-        if (photo != null) return
-        try {
-            photo = if (UserPhoto.exists(ctx)) UserPhoto.photo(ctx) else null
-        } catch (e: Throwable) {}
+        photo = null
     }
 
     @Synchronized fun load(ctx: Context) {
-        if (photo != null && blurPC != null) return
+        if (cut != null) return
         try {
-            // No photo is shipped: the only one there is is the one he picked, kept on his phone.
+            // Nothing is shipped: the only person layer there is is the one cut from his photo on his phone.
+            // the old build's background photo is gone for good: only the person layer is kept
+            try { java.io.File(ctx.filesDir, "user_photo.jpg").delete() } catch (e: Throwable) {}
             if (!UserPhoto.exists(ctx)) { reset(); return }
-            val p = photo ?: UserPhoto.photo(ctx) ?: return
             val c = UserPhoto.cut(ctx) ?: return
-            // the two glass plates are made here instead of shipped
-            blurP = glassBlur(p)
-            val comp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
-            Canvas(comp).apply { drawBitmap(p, 0f, 0f, null); drawBitmap(c, 0f, 0f, null) }
-            blurPC = glassBlur(comp)
-            if (comp !== p && comp !== c) comp.recycle()
-            // A cut-out that covers the frame is a bad mask. It must never be drawn over
-            // the clock, and a photo stored from such a mask is thrown away entirely.
+            // A layer that covers the frame came from a bad mask. It must never be drawn
+            // over the clock, so it is thrown away and the lock stays dark.
             val cov = alphaCoverage(c)
             if (cov < 0.02f || cov > 0.55f) {
-                UserPhoto.photoFile(ctx).delete()
                 UserPhoto.cutFile(ctx).delete()
                 reset()
                 return
             }
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
-            photo = p
-            try {
-                glassP = glassBlur(p)
-                val comp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
-                val cv = Canvas(comp); cv.drawBitmap(p, 0f, 0f, null); cv.drawBitmap(c, 0f, 0f, null)
-                glassPC = glassBlur(comp)
-                if (comp !== p && comp !== c) comp.recycle()
-            } catch (e: Throwable) { glassP = blurP; glassPC = blurPC }
+            photo = null; blurP = null; blurPC = null; glassP = null; glassPC = null
         } catch (e: Throwable) {}
-    }
-
-    /** Light (~10% visual) blur for the liquid glass: downscale to ~240 wide, box blur r5, kept small and drawn scaled. */
-    /** How much of the frame the cut-out actually covers, sampled. */
-    private fun alphaCoverage(b: Bitmap): Float {
-        var hit = 0
-        var n = 0
-        var y = 0
-        while (y < b.height) {
-            var x = 0
-            while (x < b.width) {
-                if ((b.getPixel(x, y) ushr 24) > 40) hit++
-                n++
-                x += 4
-            }
-            y += 4
-        }
-        return if (n == 0) 0f else hit.toFloat() / n
     }
 
     private fun glassBlur(src: Bitmap): Bitmap {

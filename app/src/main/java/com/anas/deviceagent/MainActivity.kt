@@ -699,19 +699,19 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Small preview of the result: his photo with the cut person over it, the same layering the lock uses. */
+    /** Small preview of the result: the person layer on the same dark surface the lock uses. */
     private fun refreshPhotoPreview() {
         val iv = photoPreview ?: return
         if (!UserPhoto.exists(this)) { iv.visibility = View.GONE; iv.setImageDrawable(null); return }
         Thread {
-            val p = UserPhoto.photo(this)
-            val c = UserPhoto.cut(this)
-            if (p == null || c == null) return@Thread
+            val c = UserPhoto.cut(this) ?: return@Thread
             val w = 200; val h = 444
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val cv = Canvas(out)
             val r = Rect(0, 0, w, h)
-            cv.drawBitmap(p, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
+                Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
+                    android.graphics.Color.rgb(13, 15, 19), android.graphics.Color.BLACK, android.graphics.Shader.TileMode.CLAMP) })
             cv.drawBitmap(c, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
             runOnUiThread {
                 iv.setImageBitmap(out)

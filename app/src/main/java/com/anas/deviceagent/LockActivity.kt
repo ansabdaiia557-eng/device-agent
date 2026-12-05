@@ -79,18 +79,20 @@ object LockSetup {
     }
     /** Power pressed on the manual black screen: bring the lock screen up and turn the display on. */
     fun showWake(c: Context) = show(c, true, true)
-    /** Sets his photo as the system LOCK wallpaper only (home wallpaper is never touched), once per photo version. */
+    /**
+     * The photo is never a background any more, so an earlier build's lock wallpaper is
+     * removed once (the home wallpaper is never touched). The person layer is drawn by
+     * this app over its own dark surface instead.
+     */
     fun applyLockWallpaper(c: Context) {
         val pr = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
-        if (pr.getInt("lockwp_v", 0) >= 1) return
+        if (pr.getInt("lockwp_v", 0) >= 2) return
         Thread {
             try {
-                LockAssets.quickPhoto(c)
-                val b = LockAssets.photo ?: return@Thread
-                android.app.WallpaperManager.getInstance(c).setBitmap(b, null, true, android.app.WallpaperManager.FLAG_LOCK)
-                pr.edit().putInt("lockwp_v", 1).apply()
-                log(c, "lock wallpaper set")
-            } catch (e: Throwable) { log(c, "lock wallpaper failed: ${e.javaClass.simpleName} ${e.message?.take(60)}") }
+                android.app.WallpaperManager.getInstance(c).clear(android.app.WallpaperManager.FLAG_LOCK)
+                pr.edit().putInt("lockwp_v", 2).apply()
+                log(c, "old lock wallpaper cleared")
+            } catch (e: Throwable) { log(c, "lock wallpaper clear failed: ${e.javaClass.simpleName} ${e.message?.take(60)}") }
         }.start()
     }
     /** Grants everything it can through Shizuku. Returns a short report. */
@@ -584,8 +586,7 @@ class LockService : android.app.Service() {
         fun showShield(c: Context) {
             try {
                 if (shield != null || !android.provider.Settings.canDrawOverlays(c)) return
-                LockAssets.quickPhoto(c)
-                if (LockAssets.photo == null) return
+                if (!UserPhoto.exists(c)) return
                 val wm = c.applicationContext.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
                 val v = FrameLayout(c.applicationContext).apply { setBackgroundColor(Color.BLACK); addView(LockPhotoView(c.applicationContext)); addView(LockFigureView(c.applicationContext)) }
                 val lp = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

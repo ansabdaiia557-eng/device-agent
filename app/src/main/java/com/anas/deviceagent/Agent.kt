@@ -504,7 +504,7 @@ The user's message may also be a single short command; then one step is enough."
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                             true
                         } catch (e: Throwable) { false }
-                        result = if (opened) "ok: فتحت الجاليري، اختار الصورة وهو هيقص الشخص ويحطها" +
+                        result = if (opened) "ok: فتحت الجاليري، اختار الصورة وهو هيقص الشخص ويحطه لوحده على خلفية سودا" +
                             " (لازم تختار من الجاليري اللي فتح دلوقتي)"
                         else "error: مقدرتش أفتح الجاليري، افتح التطبيق واختار صورة من تبويب الخلفية"
                     }

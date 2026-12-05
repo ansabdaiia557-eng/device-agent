@@ -3,3 +3,7 @@
 app/src/main/assets/lock_photo.jpg
 app/src/main/assets/lock_cut.webp
 app/src/main/assets/lock_blur_*.png
+
+# his own photos never go into the repo
+*.onnx.tmp
+lock_person*.webp

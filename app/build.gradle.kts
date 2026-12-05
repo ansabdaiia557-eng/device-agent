@@ -42,7 +42,8 @@ android {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    // on-device person cut-out for his own lock screen photo: model bundled in the APK,
-    // runs fully offline, no network, no account, no Play services download
-    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    // on-device person cut-out for his own lock screen photo: the u2netp model ships in the
+    // APK as an asset and runs through ONNX Runtime on the device, fully offline, no account,
+    // no Play services download
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }
