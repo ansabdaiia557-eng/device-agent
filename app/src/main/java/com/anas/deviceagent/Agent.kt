@@ -79,7 +79,7 @@ App settings: the app itself can be changed, no shell needed. These write the sa
 - action "aod" with any of "on", "manual", "pocket", "dark_fallback", "deepsleep", "pulse", "charge_anim" (true|false), "deepsleep_min" (1-60), "from_hour" (0-23), "to_hour" (0-23).
 - action "notifications" with "op": "cancel|restore|dnd_on|dnd_off|state". cancel/restore are the system floating (heads-up) notifications.
 - action "get_state" reads all of the above at once. Use it when the user asks what a setting is now, or before changing something you are unsure about.
-- action "photo" with "op": "use|pick|orig|mine|clear|state" for the person photo on the lock screen. "use" takes the photo he attached to this message and makes it the lock screen person: this is the main way, so when he attaches a photo and says anything like خليها خلفية القفل or حطها في القفل, call photo with op "use" and do not open the gallery. "pick" opens his gallery instead, for when he did not attach anything; you cannot see the gallery, so never ask for a file path, just open it. "orig" puts back the photo that came with the app, exactly as it was baked: instant, nothing is cut, it can never fail. "mine" goes back to the photo he picked (kept on the phone), no re-picking needed. "clear" deletes his picked photo and returns to the original. "state" says which photo is in use. The app cuts the person out on the phone and fits him to the lock screen; the photo stays only on his phone.
+- action "photo" with "op": "use|pick|orig|mine|scale|clear|state" for the person photo on the lock screen. "use" takes the photo he attached to this message and makes it the lock screen person: this is the main way, so when he attaches a photo and says anything like خليها خلفية القفل or حطها في القفل, call photo with op "use" and do not open the gallery. "pick" opens his gallery instead, for when he did not attach anything; you cannot see the gallery, so never ask for a file path, just open it. "orig" puts back the photo that came with the app, exactly as it was baked: instant, nothing is cut, it can never fail. "mine" goes back to the photo he picked (kept on the phone), no re-picking needed. "clear" deletes his picked photo and returns to the original. "scale" changes how big the person is drawn on the lock screen and how high he sits: "value" is any number, 1.0 is the size he has in the photo and 0.55 is the default (small, clock clear above him); "y" is optional, a fraction of the screen height, negative is higher and 0.1 is lower. "state" says which photo is in use and the current size. The app cuts the person out on the phone and fits him to the lock screen; the photo stays only on his phone.
 - action "undo" with nothing else. It puts back every change this task made, not just the last one, and tells the user what it restored. Use it when the user says تراجع or رجّع اللي عملته or الغِ كل ده. Do not answer that nothing happened: if the user asks to undo, call undo.
 Every value is free-form inside those bounds, not limited to the presets the settings screen offers. Never say a change happened without an ok result from the action.
 Music: action "now_playing" returns the current track info (title/artist/state/app). Use it when the user mentions the current song.
@@ -558,7 +558,7 @@ The user's message may also be a single short command; then one step is enough."
                 desc = "photo $op"
                 if (ctx == null) result = "error: no context"
                 else when (op) {
-                    "state" -> result = "ok: صورة القفل: " + UserPhoto.state(ctx)
+                    "state" -> result = "ok: صورة القفل: " + UserPhoto.state(ctx) + " · حجم الشخص " + Fig.pct(ctx) + "%"
                     "use", "attach", "set" -> {
                         val img = lastImage
                         result = if (img == null || !java.io.File(img).exists())
@@ -579,6 +579,18 @@ The user's message may also be a single short command; then one step is enough."
                             onSettingsChanged?.invoke(result.removePrefix("ok: "), 0)
                         }
                     }
+                    "scale", "size", "fig" -> {
+                        val v = j.optDouble("value", Double.NaN)
+                        if (v.isNaN()) result = "error: محتاج رقم في value، مثلاً 0.55 أو 55"
+                        else {
+                            Fig.setScale(ctx, (if (Math.abs(v) > 2.0) v / 100.0 else v).toFloat())
+                            val y = j.optDouble("y", Double.NaN)
+                            if (!y.isNaN()) Fig.setDy(ctx, (if (Math.abs(y) > 1.0) y / 100.0 else y).toFloat())
+                            result = "ok: حجم الشخص بقى " + Fig.pct(ctx) + "%" +
+                                (if (y.isNaN()) "" else " · مكانه " + Fig.dyPct(ctx) + "%")
+                            onSettingsChanged?.invoke(result.removePrefix("ok: "), 0)
+                        }
+                    }
                     "clear" -> {
                         result = UserPhoto.clear(ctx)
                         onSettingsChanged?.invoke(result.removePrefix("ok: "), 0)
@@ -594,7 +606,7 @@ The user's message may also be a single short command; then one step is enough."
                             " (لازم تختار من الجاليري اللي فتح دلوقتي)"
                         else "error: مقدرتش أفتح الجاليري، افتح التطبيق واختار صورة من تبويب الخلفية"
                     }
-                    else -> result = "error: op must be state, use, pick, orig, mine or clear"
+                    else -> result = "error: op must be state, use, pick, orig, mine, scale or clear"
                 }
             } else if (action == "undo") {
                 val ctx = appCtx

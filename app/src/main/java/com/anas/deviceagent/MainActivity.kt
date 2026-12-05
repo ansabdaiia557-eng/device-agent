@@ -283,6 +283,23 @@ class MainActivity : Activity() {
         studyBtnView = studyBtn
         pauseBtnView = pauseBtn
         fun refreshStudy() { refreshStudyUi() }
+        fun figRow(label: String, get: () -> Int, set: (Int) -> Unit, min: Int, max: Int) = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            val t = TextView(this@MainActivity).apply { textSize = 12f; text = "$label: ${get()}%" }
+            addView(t)
+            addView(SeekBar(this@MainActivity).apply {
+                this.max = max - min
+                progress = get() - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, pr: Int, u: Boolean) {
+                        if (!u) return
+                        set(pr + min); t.text = "$label: ${get()}%"
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) { Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() }
+                })
+            })
+        }
         val wpPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(40))
@@ -329,6 +346,8 @@ class MainActivity : Activity() {
                     refreshPhotoPreview()
                 }
             })
+            addView(figRow("حجم الشخص على القفل", { Fig.pct(this@MainActivity) }, { Fig.setScale(this@MainActivity, it / 100f) }, 30, 120))
+            addView(figRow("مكان الشخص (سالب = فوق)", { Fig.dyPct(this@MainActivity).toInt() }, { Fig.setDy(this@MainActivity, it / 100f) }, -20, 20))
             addView(photoPrev)
             addView(TextView(this@MainActivity).apply { text = "الشاشة الدائمة (Always-On)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة مفعّلة"; isChecked = prefs.getBoolean("aod_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_on", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })

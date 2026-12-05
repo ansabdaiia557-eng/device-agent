@@ -400,6 +400,8 @@ object AppSettings {
             .append(if (StudyTimer.onLock(c)) "على القفل" else "مش على القفل")
             .append(" · ").append(if (StudyTimer.onAod(c)) "على Always-On" else "مش على Always-On")
         sb.append("\nالكبسولة دلوقتي: ").append(Slot.why(c))
+        sb.append("\nحجم الشخص على القفل: ").append(Fig.pct(c)).append("%")
+            .append(if (Fig.dyPct(c) != 0) " · مكانه " + Fig.dyPct(c) + "%" else "")
         sb.append("\n").append(notifLine(c))
         return sb.toString()
     }

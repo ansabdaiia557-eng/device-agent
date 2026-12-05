@@ -50,13 +50,32 @@ class LockPhotoView(ctx: Context) : View(ctx) {
     }
 }
 
-/** His outline glow and the cut-out. */
-class LockFigureView(ctx: Context) : View(ctx) {
+/**
+ * How big the person is drawn and how far down he sits. 1.0 is the cut exactly as it was made,
+ * which is the size he has in the photo. Stored as text so a hand-set value can never crash.
+ */
+object Fig {
+    const val DEF = 0.55f
+    private fun p(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+    fun scale(c: Context): Float = try { p(c).getString("fig_scale", null)?.toFloat() ?: DEF } catch (e: Throwable) { DEF }
+    fun dy(c: Context): Float = try { p(c).getString("fig_dy", null)?.toFloat() ?: 0f } catch (e: Throwable) { 0f }
+    fun setScale(c: Context, v: Float) { p(c).edit().putString("fig_scale", v.coerceIn(0.25f, 1.6f).toString()).apply() }
+    fun setDy(c: Context, v: Float) { p(c).edit().putString("fig_dy", v.coerceIn(-0.3f, 0.3f).toString()).apply() }
+    fun pct(c: Context) = Math.round(scale(c) * 100)
+    fun dyPct(c: Context) = Math.round(dy(c) * 100)
+}
+
+/** His outline glow and the cut-out, drawn at the size and height he chose. */
+class LockFigureView(private val ctx: Context) : View(ctx) {
     private val p = Paint(Paint.FILTER_BITMAP_FLAG)
     private val gp = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.argb(70, 225, 232, 245) }
     override fun onDraw(c: Canvas) {
         val cut = LockAssets.cut ?: return
         c.save(); LockDesign.apply(c, width, height)
+        // About the bottom centre: his feet stay on the bottom edge and the clock clears his head.
+        c.translate(LockDesign.W / 2f, LockDesign.H + Fig.dy(ctx) * LockDesign.H)
+        c.scale(Fig.scale(ctx), Fig.scale(ctx))
+        c.translate(-LockDesign.W / 2f, -LockDesign.H)
         if (LockAssets.photo == null) LockAssets.glow?.let { c.drawBitmap(it, 0f, 0f, gp) }
         c.drawBitmap(cut, 0f, 0f, p)
         c.restore()
