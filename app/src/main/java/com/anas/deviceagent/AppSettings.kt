@@ -217,7 +217,7 @@ object AppSettings {
             val to = if (k + 1 < ms.size) ms[k + 1].range.first else t.length
             var name = t.substring(from.coerceIn(0, t.length), to.coerceIn(0, t.length))
             name = name.replace(Regex("[،,;:.\\-–—\\n\\t\\(\\)]+"), " ")
-            name = name.replace(Regex("^و\\s+"), "").trim()
+            name = name.replace(Regex("^و\\s+"), "").replace(Regex("\\s+و$"), "").trim()
             out.add(name to m.value.trim())
         }
         return out
