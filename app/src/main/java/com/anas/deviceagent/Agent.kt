@@ -33,7 +33,7 @@ object Agent {
     }
 
     private const val SYSTEM = """You control an Android phone for the user. Reply with ONE JSON object only:
-{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
+{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
 PREFER "shell": it runs invisibly in the background as the Android shell user (screen does not move). Put one command in "command" (no pipes, no redirects, no && or ;). Examples:
 - airplane mode: cmd connectivity airplane-mode enable|disable
 - Wi-Fi: svc wifi enable|disable   (if that fails: cmd wifi set-wifi-enabled enabled|disabled)
@@ -71,6 +71,7 @@ App settings: the app itself can be changed, no shell needed. These write the sa
 - action "aod" with any of "on", "manual", "pocket", "dark_fallback", "deepsleep", "pulse", "charge_anim" (true|false), "deepsleep_min" (1-60), "from_hour" (0-23), "to_hour" (0-23).
 - action "notifications" with "op": "cancel|restore|dnd_on|dnd_off|state". cancel/restore are the system floating (heads-up) notifications.
 - action "get_state" reads all of the above at once. Use it when the user asks what a setting is now, or before changing something you are unsure about.
+- action "undo" with nothing else. It puts back every change this task made, not just the last one, and tells the user what it restored. Use it when the user says تراجع or رجّع اللي عملته or الغِ كل ده. Do not answer that nothing happened: if the user asks to undo, call undo.
 Every value is free-form inside those bounds, not limited to the presets the settings screen offers. Never say a change happened without an ok result from the action.
 Music: action "now_playing" returns the current track info (title/artist/state/app). Use it when the user mentions the current song.
 Installed apps: action "list_apps" with optional "filter" (app name or package part, Arabic or English) lists "App name → package.id" lines. Use it when the user asks for installed apps or a package name.
@@ -90,6 +91,7 @@ The user's message may also be a single short command; then one step is enough."
         if (!Sh.binderReady()) { say("⚠️ شغّل Shizuku-Next الأول (بيقف بعد إعادة تشغيل الموبايل) وارجع جرّب"); return }
         if (!Sh.granted()) { say("⚠️ دوس \"ربط Shizuku\" وصرّح للتطبيق"); return }
         pi = 0
+        beginRun()
         running = true; stop = false
         say("🎯 $goal0" + (if (imgLocal != null) "\n🖼 مع صورة" else "") + "\n⏳ بفكر...")
         appCtx = ctx.applicationContext
@@ -296,21 +298,37 @@ The user's message may also be a single short command; then one step is enough."
 
     @Volatile var confirmer: ((String) -> Boolean)? = null
 
-    /** Called after a settings action lands, with the one-line result the card shows. */
-    @Volatile var onSettingsChanged: ((String) -> Unit)? = null
+    /** Called after a settings action lands: the one-line result, and how many changes this task made. */
+    @Volatile var onSettingsChanged: ((String, Int) -> Unit)? = null
 
-    @Volatile private var undoSnapshot: Map<String, Any?>? = null
-    @Volatile private var undoLabel: String = ""
+    /** State before the first change of this task, so one undo puts the whole task back. */
+    @Volatile private var runSnapshot: Map<String, Any?>? = null
+    @Volatile private var runSystemUndo: Map<String, String>? = null
+    @Volatile private val runChanges = java.util.Collections.synchronizedList(ArrayList<String>())
 
-    fun canUndo(): Boolean = undoSnapshot != null
+    fun canUndo(): Boolean = runSnapshot != null
 
-    /** Puts back exactly the settings keys the last action touched. */
+    private fun beginRun() {
+        runSnapshot = null
+        runSystemUndo = null
+        synchronized(runChanges) { runChanges.clear() }
+    }
+
+    /** Restores everything this task changed: the app's own prefs and the system values it touched. */
     fun undoLast(c: Context): String {
-        val snap = undoSnapshot ?: return "مفيش حاجة أترجع"
+        val snap = runSnapshot ?: return "مفيش حاجة أترجع"
+        val prefs = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        val sceneBefore = prefs.getString("wp_scene", "") ?: ""
         AppSettings.restore(c, snap)
-        undoSnapshot = null
-        undoLabel = ""
-        return "تم التراجع"
+        val sceneAfter = prefs.getString("wp_scene", "") ?: ""
+        var note = AppSettings.restoreSystem(c, runSystemUndo ?: emptyMap())
+        if (sceneBefore != sceneAfter) note += " · المشهد القديم بيرجع بعد ما تقفل الشاشة وتفتحها"
+        val list = synchronized(runChanges) { runChanges.toList() }
+        runSnapshot = null
+        runSystemUndo = null
+        synchronized(runChanges) { runChanges.clear() }
+        if (list.isEmpty()) return "تم التراجع" + note
+        return "تم التراجع عن ${list.size} تغيير: " + list.joinToString(" · ") + note
     }
 
     /** Runs one command through the policy. Used by the agent and by the terminal screen. */
@@ -362,7 +380,7 @@ The user's message may also be a single short command; then one step is enough."
                 say("🛑 " + j.optString("message", "مقدرتش"))
                 return
             }
-            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
+            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs" && action != "undo") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
             val result: String
             val desc: String
             if (action == "script") {
@@ -401,19 +419,26 @@ The user's message may also be a single short command; then one step is enough."
                 result = listApps(j.optString("filter")); desc = "list_apps"
             } else if (action == "now_playing") {
                 result = nowPlaying(); desc = "now_playing"
+            } else if (action == "undo") {
+                val ctx = appCtx
+                val msg = if (ctx == null) "مفيش حاجة أترجع" else undoLast(ctx)
+                result = "ok: $msg"; desc = "undo"
+                onSettingsChanged?.invoke(msg, 0)
             } else if (AppSettings.ACTIONS.contains(action)) {
                 val ctx = appCtx
                 if (ctx == null) { result = "error: no context"; desc = action }
                 else {
                     val snap = AppSettings.snapshot(ctx)
+                    val sys = AppSettings.systemState(ctx)
                     val r = AppSettings.execute(ctx, action, j)
                     result = r
                     val op = j.optString("op").trim()
                     desc = if (op.isEmpty()) action else "$action $op"
                     if (r.startsWith("ok") && action != "get_state") {
-                        undoSnapshot = snap
-                        undoLabel = r.removePrefix("ok: ").substringBefore("\n").trim()
-                        onSettingsChanged?.invoke(undoLabel)
+                        if (runSnapshot == null) { runSnapshot = snap; runSystemUndo = sys }
+                        val label = r.removePrefix("ok: ").substringBefore("\n").trim()
+                        val count = synchronized(runChanges) { runChanges.add(label); runChanges.size }
+                        onSettingsChanged?.invoke(label, count)
                     }
                 }
             } else {

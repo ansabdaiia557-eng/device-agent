@@ -3,6 +3,7 @@ package com.anas.deviceagent
 import android.content.Context
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.LinkedHashMap
 
 /**
  * The app's own settings, writable by the agent with free-form values instead of
@@ -21,7 +22,8 @@ object AppSettings {
         "exams_list", "exams_seeded",
         "sleep_on", "sleep_from", "sleep_to",
         "aod_on", "aod_manual", "aod_pocket", "aod_dark_fallback", "aod_deepsleep",
-        "aod_deepsleep_min", "aod_pulse", "aod_start", "aod_end", "charge_anim"
+        "aod_deepsleep_min", "aod_pulse", "aod_start", "aod_end", "charge_anim",
+        "wp_scene", "wp_fly", "wp_black_idle", "wp_skip", "wp_lock_notifs"
     )
 
     val ACTIONS = setOf("study", "exam", "sleep", "aod", "notifications", "get_state")
@@ -344,6 +346,31 @@ object AppSettings {
         val huTxt = when (hu) { "1" -> "مفتوحة"; "0" -> "مقفولة"; else -> hu.ifBlank { "?" } }
         val zenTxt = when (zen) { "0" -> "مقفول"; "1" -> "أولويات بس"; "2", "3" -> "مفتوح"; else -> zen.ifBlank { "?" } }
         return "الإشعارات العائمة $huTxt · عدم الإزعاج $zenTxt"
+    }
+
+    /** The system values this surface can change, captured before a change so undo can put them back. */
+    fun systemState(c: Context): Map<String, String> {
+        if (!Sh.binderReady() || !Sh.granted()) return emptyMap()
+        val m = LinkedHashMap<String, String>()
+        val hu = readSetting(c, "heads_up_notifications_enabled")
+        if (hu.isNotEmpty()) m["heads_up_notifications_enabled"] = hu
+        val zen = readSetting(c, "zen_mode")
+        if (zen.isNotEmpty()) m["zen_mode"] = zen
+        return m
+    }
+
+    fun restoreSystem(c: Context, m: Map<String, String>): String {
+        if (m.isEmpty() || !Sh.binderReady() || !Sh.granted()) return ""
+        val notes = ArrayList<String>()
+        m["heads_up_notifications_enabled"]?.let { v ->
+            Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", v), 8, 100)
+            notes.add("الإشعارات العائمة رجعت $v")
+        }
+        m["zen_mode"]?.let { v ->
+            Sh.exec(listOf("cmd", "notification", "set_dnd", if (v == "0") "off" else "on"), 8, 100)
+            notes.add("عدم الإزعاج رجع $v")
+        }
+        return if (notes.isEmpty()) "" else " · " + notes.joinToString(" · ")
     }
 
     private fun readSetting(c: Context, key: String): String {

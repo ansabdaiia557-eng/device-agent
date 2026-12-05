@@ -149,8 +149,10 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val r = Agent.undoLast(this@MainActivity)
                 resText.text = r
+                text = "تراجع"
                 visibility = View.GONE
                 refreshStudyUi()
+                refreshExamRows()
                 refresh()
             }
         }
@@ -543,10 +545,11 @@ class MainActivity : Activity() {
         root.addView(termPanel, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(wpScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        Agent.onSettingsChanged = { label ->
+        Agent.onSettingsChanged = { label, count ->
             runOnUiThread {
-                resText.text = label
-                undoBtn.visibility = View.VISIBLE
+                resText.text = if (count > 1) "$label\n(المهمة دي عملت $count تغيير — التراجع بيرجّعهم كلهم)" else label
+                undoBtn.text = if (count > 1) "تراجع عن الكل" else "تراجع"
+                undoBtn.visibility = if (count > 0) View.VISIBLE else View.GONE
                 resCard.visibility = View.VISIBLE
                 refreshStudyUi()
                 refreshExamRows()
