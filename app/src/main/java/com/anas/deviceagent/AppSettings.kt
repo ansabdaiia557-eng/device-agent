@@ -128,23 +128,79 @@ object AppSettings {
         return when (op) {
             "add" -> addExam(c, j)
             "delete" -> deleteExam(c, j)
+            "update" -> updateExam(c, j)
+            "roll" -> rollExams(c)
             "list" -> "ok: " + listExams(c)
-            else -> "error: op must be add, delete or list"
+            else -> "error: op must be add, delete, update, roll or list"
         }
     }
 
-    /** Writes through Exams, then reads the entry back from the same store the list and the capsule read. */
+    /**
+     * Writes through Exams, then reads the entry back from the same store the list
+     * and the capsule read. A date that has already passed is moved to the coming
+     * occurrence, because "6 يناير" always means the next 6 January.
+     */
     private fun addExam(c: Context, j: JSONObject): String {
         val name = j.optString("name").trim().ifBlank { "امتحان" }
         val raw = j.optString("date").trim()
-        val d = parseDate(raw) ?: return "error: مش فاهم التاريخ \"$raw\"، ابعته زي 2027-01-06 أو 6 يناير أو 6/1"
+        var d = parseDate(raw) ?: return "error: مش فاهم التاريخ \"$raw\"، ابعته زي 2027-01-06 أو 6 يناير أو 6/1"
+        var note = ""
+        if (pastDate(d[0], d[1], d[2])) {
+            val y = nextYearFor(d[1], d[2])
+            d = intArrayOf(y, d[1], d[2])
+            note = " · التاريخ ده كان فات فحطيته ${d[2]}/${d[1]}/${d[0]}"
+        }
         Exams.add(c, name, d[0], d[1], d[2])
         val all = Exams.all(c)
         val back = all.firstOrNull { it.name == name && it.year == d[0] && it.month == d[1] && it.day == d[2] }
             ?: return "error: الكتبة مكتبتش، الامتحان مش موجود في الليستة بعد الإضافة"
-        val past = pastDate(back.year, back.month, back.day)
-        return "ok: اتضاف امتحان ${back.name} ${back.day}/${back.month}/${back.year} · عندك ${all.size} امتحان" +
-            (if (past) " · التاريخ فات، مش هيظهر في الكبسولة" else "")
+        return "ok: اتضاف امتحان ${back.name} ${back.day}/${back.month}/${back.year} · عندك ${all.size} امتحان" + note
+    }
+
+    /** Re-dates one exam, by index or by name. */
+    private fun updateExam(c: Context, j: JSONObject): String {
+        val list = Exams.all(c)
+        if (list.isEmpty()) return "error: مفيش امتحانات مضافة"
+        val idx = j.optInt("index", 0)
+        val byName = j.optString("name").trim()
+        val i = when {
+            idx in 1..list.size -> idx - 1
+            byName.isNotEmpty() -> list.indexOfFirst { it.name.contains(byName) }
+            else -> -1
+        }
+        if (i < 0 || i >= list.size) return "error: مش لاقي الامتحان ده، استخدم index من 1 لـ ${list.size}"
+        var d = parseDate(j.optString("date")) ?: return "error: تاريخ غير مفهوم"
+        if (pastDate(d[0], d[1], d[2])) {
+            val y = nextYearFor(d[1], d[2])
+            d = intArrayOf(y, d[1], d[2])
+        }
+        val old = list[i]
+        Exams.remove(c, i)
+        Exams.add(c, old.name, d[0], d[1], d[2])
+        val back = Exams.all(c).firstOrNull { it.name == old.name && it.year == d[0] && it.month == d[1] && it.day == d[2] }
+            ?: return "error: التعديل متمش"
+        return "ok: ${old.name} بقى ${back.day}/${back.month}/${back.year} (كان ${old.day}/${old.month}/${old.year})"
+    }
+
+    /** Moves every exam whose date has passed to the coming occurrence of that day. */
+    private fun rollExams(c: Context): String {
+        val list = Exams.all(c)
+        if (list.isEmpty()) return "error: مفيش امتحانات مضافة"
+        val fixed = ArrayList<Exam>()
+        val moved = ArrayList<String>()
+        for (e in list) {
+            if (pastDate(e.year, e.month, e.day)) {
+                val y = nextYearFor(e.month, e.day)
+                fixed.add(Exam(e.name, y, e.month, e.day))
+                moved.add("${e.name} ${e.day}/${e.month} → $y")
+            } else fixed.add(e)
+        }
+        if (moved.isEmpty()) return "ok: كل الامتحانات في المستقبل، مفيش حاجة اتحركت"
+        Exams.setAll(c, fixed)
+        val back = Exams.all(c)
+        val still = back.count { pastDate(it.year, it.month, it.day) }
+        if (still > 0) return "error: في $still امتحان لسه تاريخه فات"
+        return "ok: اتحرك " + moved.joinToString(" · ") + " · عندك ${back.size} امتحان"
     }
 
     private fun deleteExam(c: Context, j: JSONObject): String {

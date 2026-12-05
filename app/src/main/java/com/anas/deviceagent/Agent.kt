@@ -60,13 +60,13 @@ Several commands in one task: action "script" with "commands": [up to 8 commands
 Images: if the goal contains ATTACHED IMAGE, it was already analysed for you (description in the goal) and saved at the given path. Use that path for file commands (cp/mv to another folder, etc.).
 Wallpaper: action "set_wallpaper" changes the real wallpaper invisibly. Optional "path" (a /sdcard image; default = the attached image), "which" home|lock|both, "dim" 0-0.8, "blur" 0-1, "tint" hex colour, "caption" short text drawn at the bottom (e.g. song title). Pick dim/blur/tint/caption to match what the user asked, e.g. tint to match the song mood.
 Live music wallpaper (moves with the beat): action "wallpaper_base" (optional "path", default = attached image) makes the image the base of the live wallpaper app. Use it when the user wants a wallpaper that moves/reacts to music. "set_wallpaper" is the static one.
-Wallpaper style: when the user describes how the live wallpaper should look/animate (waves, particles, lights, flicker, shake, colours, intensity, where effects sit), use action "set_wallpaper_style" (the app reads the user's full message itself, you may leave "text" empty). "reset_wallpaper_style" returns to the default cinematic style. Do not use shell for this.
+Wallpaper style: when the user describes how the live wallpaper should look/animate (waves, particles, lights, flicker, shake, colours, intensity, where effects sit), use action "set_wallpaper_style" (the app reads the user's full message itself, you may leave "text" empty). "reset_wallpaper_style" returns to the default cinematic style. Do not use shell for this. A scene only becomes visible when the app's own live wallpaper is the one running; the action checks that and, when it is not, returns an error and opens the picker. Then tell the user to tap confirm once, and never say the wallpaper changed when the action returned an error.
 Idle black: action "set_wallpaper_idle_black" with "on": true/false (when nothing is playing the wallpaper is plain black). Skip buttons: action "set_wallpaper_skip" with "on": true/false shows or hides the previous/next buttons on the code scene (play/pause stays). Lock-screen notifications: action "set_wallpaper_lock_notifs" with "on": true/false draws the phone's notifications as styled glass cards in the wallpaper on the lock screen only (the user must turn off system lock-screen notifications in Android settings once).
 Flying letters: action "set_wallpaper_fly" with "on": true/false turns the code scene's flying-letters title effect on or off (letters fly in from all directions when the song changes).
 Wallpaper scenes: action "set_wallpaper_scene" with "scene": "moon" (dark calm night: glowing moon, a silhouette person on a chair who tips over on strong bass hits and gets back up, twinkling stars) "code" (pure black hacker terminal: the current song title typed like code, code rain, a roaming mouse pointer that pushes the characters) "image" (the user's own base image with the style effects) or "ring" (black/charcoal/silver smoked-glass ring that rotates and pulses with the music, with the song title as a liquid glass thread under it; it is a separate live wallpaper, so it opens the wallpaper picker and the user taps set). Use it for "حط خلفية القمر" etc.
 App settings: the app itself can be changed, no shell needed. These write the same prefs the settings screen writes, so the capsule, the Always-On screen and the settings panel update.
 - action "study" with "op": "set|start|pause|resume|clear|state" and optional "minutes" (any whole number 1-240; 37 is a valid value). "set" stores the length of the next session, "start" begins one.
-- action "exam" with "op": "add|delete|list", "name", "date": "YYYY-MM-DD" (add), "index" (1-based, from list) or "name" (delete).
+- action "exam" with "op": "add|delete|update|roll|list", "name", "date": "YYYY-MM-DD" (add/update), "index" (1-based, from list) or "name" (delete/update). "roll" moves every past-dated exam to the coming occurrence. A date with no year always means the coming one, never a past date: "6 يناير" in December 2026 is 2027-01-06.
 - action "sleep" with "on": true|false, "from": "HH:MM", "to": "HH:MM" (24h, any time).
 - action "aod" with any of "on", "manual", "pocket", "dark_fallback", "deepsleep", "pulse", "charge_anim" (true|false), "deepsleep_min" (1-60), "from_hour" (0-23), "to_hour" (0-23).
 - action "notifications" with "op": "cancel|restore|dnd_on|dnd_off|state". cancel/restore are the system floating (heads-up) notifications.
@@ -187,7 +187,11 @@ The user's message may also be a single short command; then one step is enough."
             val s = Math.min(1f, 2000f / Math.max(bmp.width, bmp.height))
             val out = if (s < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
             java.io.File(ctx.filesDir, "wp_base.jpg").outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
-            "ok: image is now the base of the music wallpaper. If the live wallpaper is not active yet, tell the user to tap the Wallpaper tab and activate it once (Android requires the user to pick it)."
+            if (!liveActive(ctx, MusicWallpaper::class.java)) {
+                val opened = openPicker(ctx, MusicWallpaper::class.java)
+                "error: الصورة اتسجلت كأساس بس خلفية الموسيقى مش مفعّلة فمش هتبان" +
+                    (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
+            } else "ok: الصورة بقت أساس خلفية الموسيقى"
         } catch (e: Throwable) { "error: ${e.message}" }
     }
 
@@ -203,24 +207,49 @@ The user's message may also be a single short command; then one step is enough."
         return "ok: wallpaper style updated (${changed.joinToString(", ")}). Live wallpaper applies it next time the screen turns on."
     }
 
+    private fun liveActive(ctx: Context, cls: Class<*>): Boolean = try {
+        val n = android.app.WallpaperManager.getInstance(ctx).wallpaperInfo?.serviceInfo?.name
+        val sn = cls.simpleName
+        n != null && sn != null && n.endsWith(sn)
+    } catch (e: Throwable) { false }
+
+    private fun openPicker(ctx: Context, cls: Class<*>): Boolean = try {
+        ctx.startActivity(android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, android.content.ComponentName(ctx, cls))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: Throwable) { false }
+
+    /** A scene is only real when the live wallpaper that draws it is the one running. */
     private fun setWallpaperScene(j: JSONObject): String {
         val ctx = appCtx ?: return "error: no context"
         val sc = j.optString("scene").lowercase().trim()
         if (sc.contains("liquid") || sc.contains("سائل")) {
-            val intent = android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-                .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, android.content.ComponentName(ctx, LiquidWallpaper::class.java))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            return try { ctx.startActivity(intent); "ok: opened the wallpaper picker for black liquid glass. Tell the user to tap set wallpaper." } catch (e: Exception) { "ok: could not open the picker from here. Tell the user to tap the black liquid scene button in the Wallpaper tab." }
+            if (liveActive(ctx, LiquidWallpaper::class.java)) return "ok: مشهد الزجاج السايل شغال"
+            val opened = openPicker(ctx, LiquidWallpaper::class.java)
+            return "error: مشهد الزجاج السايل مش هيبان لأن الخلفية الحية مش مفعّلة" +
+                (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
         }
         if (sc.contains("ring") || sc.contains("حلق") || sc.contains("زجاج") || sc.contains("glass")) {
-            val intent = android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-                .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, android.content.ComponentName(ctx, RingWallpaper::class.java))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            return try { ctx.startActivity(intent); "ok: opened the wallpaper picker for the glass ring. Tell the user to tap set wallpaper; if it does not appear, tap the glass ring scene button in the Wallpaper tab." } catch (e: Exception) { "ok: could not open the picker from here. Tell the user to tap the glass ring scene button in the Wallpaper tab." }
+            if (liveActive(ctx, RingWallpaper::class.java)) return "ok: مشهد الحلقة الزجاجية شغال"
+            val opened = openPicker(ctx, RingWallpaper::class.java)
+            return "error: الحلقة الزجاجية مش هيبان لأن الخلفية الحية مش مفعّلة" +
+                (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة" else ". المستخدم يفعّلها من تبويب الخلفية")
         }
-        val v = if (sc.contains("moon") || sc.contains("قمر")) "moon" else if (sc.contains("code") || sc.contains("كود") || sc.contains("اكواد") || sc.contains("أكواد") || sc.contains("hacker") || sc.contains("terminal")) "code" else if (sc == "image" || sc.contains("صور")) "image" else return "error: scene must be moon or image"
-        ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putString("wp_scene", v).apply()
-        return "ok: wallpaper scene = $v. Lock and unlock the screen to see it. If the music wallpaper is not active yet, tell the user to activate it once from the Wallpaper tab."
+        val v = if (sc.contains("moon") || sc.contains("قمر")) "moon"
+        else if (sc.contains("code") || sc.contains("كود") || sc.contains("اكواد") || sc.contains("أكواد") || sc.contains("hacker") || sc.contains("terminal")) "code"
+        else if (sc == "image" || sc.contains("صور")) "image"
+        else return "error: scene must be moon, code, image, ring or liquid"
+        val prefs = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString("wp_scene", v).apply()
+        if (prefs.getString("wp_scene", "") != v) return "error: المشهد مكتبش"
+        val name = when (v) { "moon" -> "القمر"; "code" -> "الكود"; else -> "صورتي" }
+        if (!liveActive(ctx, MusicWallpaper::class.java)) {
+            val opened = openPicker(ctx, MusicWallpaper::class.java)
+            return "error: المشهد ($name) اتسجل بس خلفية الموسيقى مش مفعّلة فمش هيبان" +
+                (if (opened) ". فتحت شاشة التفعيل، المستخدم يدوس تأكيد مرة واحدة وبعدها المشهد يشتغل" else ". المستخدم يفعّلها من تبويب الخلفية مرة واحدة")
+        }
+        return "ok: المشهد بقى $name · اقفل الشاشة وافتحها عشان يظهر"
     }
 
     private fun resetWallpaperStyle(): String {

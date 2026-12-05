@@ -49,6 +49,11 @@ object Exams {
         p(c).edit().putString(K_LIST, encode(list)).apply()
     }
 
+    /** Replaces the whole list. Used when dates have to be corrected in place. */
+    fun setAll(c: Context, list: List<Exam>) {
+        p(c).edit().putString(K_LIST, encode(list.sortedBy { key(it) })).putBoolean(K_SEED, true).apply()
+    }
+
     fun remove(c: Context, index: Int) {
         val list = all(c).toMutableList()
         if (index in list.indices) list.removeAt(index)
