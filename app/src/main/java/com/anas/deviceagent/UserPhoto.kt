@@ -21,17 +21,22 @@ import java.nio.FloatBuffer
  * the lock screen was designed around, so the clock passes behind him. Nothing is
  * mirrored, tiled or repeated.
  *
- * Offline by design: u2netp (Apache-2.0, whole-body salient-object segmentation) ships
- * inside the APK as an asset and runs through ONNX Runtime on the device. No network,
- * no account, no Play services download. The image never leaves the phone and nothing
- * about it is bundled into the APK.
+ * Offline by design: two models ship inside the APK as assets and run through ONNX
+ * Runtime on the device, in a chain. u2netp (Apache-2.0) gives the rough whole-body
+ * mask, MODNet (Apache-2.0, portrait matting) refines the edges, hair and thin parts,
+ * and a cleanup pass keeps only the biggest connected piece and fills holes. No
+ * network, no account, no Play services download. The image never leaves the phone and
+ * nothing about it is bundled into the APK.
  */
 object UserPhoto {
     const val W = 720
     const val H = 1600
     private const val CUT = "user_cut.webp"
-    private const val MODEL = "u2netp.onnx"
-    private const val S = 320            // model input size
+    // stage 1: rough person, stage 2: edges and hair, stage 3: cleanup. All on the phone.
+    private const val MODEL_ROUGH = "u2netp.onnx"     // 4.6 MB, whole-body salient object
+    private const val MODEL_EDGE = "modnet.onnx"      // 25.9 MB, portrait matting
+    private const val S1 = 320
+    private const val S2 = 512
 
     // the composition the lock screen is built around (design space, 720x1600)
     private const val PERSON_H = 881f
@@ -77,7 +82,7 @@ object UserPhoto {
         val work = try { upright(bytes) } catch (e: Throwable) {
             return "error: مقدرتش أقرا الصورة (${e.javaClass.simpleName})"
         }
-        val mask = try { segment(c, work) } catch (e: Throwable) {
+        val mask = try { chain(c, work) } catch (e: Throwable) {
             return "error: القص محصلش (${e.javaClass.simpleName}: ${e.message?.take(60)})"
         } ?: return "error: مالقيتش شخص في الصورة، جرّب صورة حقيقية فيها شخص واضح"
 
@@ -85,18 +90,18 @@ object UserPhoto {
         // than pasting the entire photo over the clock.
         var covered = 0
         for (v in mask) if (v > 0.5f) covered++
-        val cov = covered.toFloat() / (S * S)
-        var mx0 = S; var my0 = S; var mx1 = -1; var my1 = -1
-        for (my in 0 until S) for (mx in 0 until S) {
-            if (mask[my * S + mx] <= 0.5f) continue
+        val cov = covered.toFloat() / (S2 * S2)
+        var mx0 = S2; var my0 = S2; var mx1 = -1; var my1 = -1
+        for (my in 0 until S2) for (mx in 0 until S2) {
+            if (mask[my * S2 + mx] <= 0.5f) continue
             if (mx < mx0) mx0 = mx
             if (mx > mx1) mx1 = mx
             if (my < my0) my0 = my
             if (my > my1) my1 = my
         }
         if (mx1 < 0) return "error: مقدرتش ألاقي شخص في الصورة، جرّب صورة حقيقية فيها شخص واضح"
-        val boxW = (mx1 - mx0 + 1).toFloat() / S
-        val boxH = (my1 - my0 + 1).toFloat() / S
+        val boxW = (mx1 - mx0 + 1).toFloat() / S2
+        val boxH = (my1 - my0 + 1).toFloat() / S2
         if (cov > 0.55f || (boxW > 0.9f && boxH > 0.9f) || boxH > 0.95f)
             return "error: مقدرتش أفصل شخص عن الخلفية في الصورة دي (القص طلع الصورة كلها) فمش هحطها. " +
                 "جرّب صورة حقيقية فيها شخص والخلفية باينة حواليه، وشاشة القفل زي ما هي"
@@ -140,38 +145,41 @@ object UserPhoto {
         return bmp
     }
 
-    /** u2netp on the device: 320x320 RGB, ImageNet normalisation, min-max normalised single-channel output. */
-    private fun segment(c: Context, src: Bitmap): FloatArray? {
-        val small = Bitmap.createScaledBitmap(src, S, S, true)
-        val px = IntArray(S * S)
-        small.getPixels(px, 0, S, 0, 0, S, S)
+    /** Runs one model on one square input and returns its single output channel. */
+    private fun infer(c: Context, asset: String, size: Int, src: Bitmap,
+                      mean: FloatArray, std: FloatArray, minMax: Boolean): FloatArray {
+        val small = Bitmap.createScaledBitmap(src, size, size, true)
+        val px = IntArray(size * size)
+        small.getPixels(px, 0, size, 0, 0, size, size)
         if (small !== src) small.recycle()
-        val mean = floatArrayOf(0.485f, 0.456f, 0.406f)
-        val std = floatArrayOf(0.229f, 0.224f, 0.225f)
-        val input = FloatArray(3 * S * S)
-        for (i in 0 until S * S) {
+        val n = size * size
+        val input = FloatArray(3 * n)
+        for (i in 0 until n) {
             val p = px[i]
             input[i] = (((p shr 16) and 255) / 255f - mean[0]) / std[0]
-            input[S * S + i] = (((p shr 8) and 255) / 255f - mean[1]) / std[1]
-            input[2 * S * S + i] = ((p and 255) / 255f - mean[2]) / std[2]
+            input[n + i] = (((p shr 8) and 255) / 255f - mean[1]) / std[1]
+            input[2 * n + i] = ((p and 255) / 255f - mean[2]) / std[2]
         }
         val env = OrtEnvironment.getEnvironment()
         var session: OrtSession? = null
         var tensor: OnnxTensor? = null
         var result: OrtSession.Result? = null
         try {
-            val modelBytes = c.assets.open(MODEL).use { it.readBytes() }
+            val modelBytes = c.assets.open(asset).use { it.readBytes() }
             session = env.createSession(modelBytes, OrtSession.SessionOptions())
-            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, S.toLong(), S.toLong()))
+            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, size.toLong(), size.toLong()))
             result = session.run(mapOf(session.inputNames.iterator().next() to tensor))
-            val out = (result.get(0) as OnnxTensor).floatBuffer
-            val raw = FloatArray(S * S)
-            out.get(raw)
-            var mi = Float.MAX_VALUE
-            var ma = -Float.MAX_VALUE
-            for (v in raw) { if (v < mi) mi = v; if (v > ma) ma = v }
-            val span = if (ma - mi < 1e-6f) 1f else ma - mi
-            for (i in raw.indices) raw[i] = ((raw[i] - mi) / span).coerceIn(0f, 1f)
+            val raw = FloatArray(n)
+            (result.get(0) as OnnxTensor).floatBuffer.get(raw)
+            if (minMax) {
+                var mi = Float.MAX_VALUE
+                var ma = -Float.MAX_VALUE
+                for (v in raw) { if (v < mi) mi = v; if (v > ma) ma = v }
+                val span = if (ma - mi < 1e-6f) 1f else ma - mi
+                for (i in raw.indices) raw[i] = ((raw[i] - mi) / span).coerceIn(0f, 1f)
+            } else {
+                for (i in raw.indices) raw[i] = raw[i].coerceIn(0f, 1f)
+            }
             return raw
         } finally {
             try { result?.close() } catch (e: Throwable) {}
@@ -180,14 +188,114 @@ object UserPhoto {
         }
     }
 
+    /**
+     * The chain, all offline on the phone:
+     *  1. u2netp (320) gives the rough whole-body mask and the region the subject lives in;
+     *  2. MODNet (512) gives a soft matte for the edges, hair and thin parts;
+     *  3. the two are combined, then a cleanup pass keeps only the biggest connected
+     *     piece (this is what throws away a bright roof line or a drain grate that a
+     *     single model grabbed), fills holes inside the person and drops stray specks.
+     */
+    private fun chain(c: Context, src: Bitmap): FloatArray? {
+        val rough = infer(c, MODEL_ROUGH, S1, src,
+            floatArrayOf(0.485f, 0.456f, 0.406f), floatArrayOf(0.229f, 0.224f, 0.225f), true)
+        // the rough mask, at the finer resolution, used only to say where the subject is
+        val gate = BooleanArray(S2 * S2)
+        for (y in 0 until S2) {
+            val sy = y * S1 / S2
+            for (x in 0 until S2) {
+                if (rough[sy * S1 + x * S1 / S2] > 0.4f) gate[y * S2 + x] = true
+            }
+        }
+        for (pass in 0 until 3) {                       // a few pixels of slack so edges are not clipped
+            val prev = gate.copyOf()
+            for (y in 0 until S2) for (x in 0 until S2) {
+                if (prev[y * S2 + x]) continue
+                var hit = false
+                if (x > 0 && prev[y * S2 + x - 1]) hit = true
+                if (!hit && x < S2 - 1 && prev[y * S2 + x + 1]) hit = true
+                if (!hit && y > 0 && prev[(y - 1) * S2 + x]) hit = true
+                if (!hit && y < S2 - 1 && prev[(y + 1) * S2 + x]) hit = true
+                if (hit) gate[y * S2 + x] = true
+            }
+        }
+        val fine = infer(c, MODEL_EDGE, S2, src,
+            floatArrayOf(0.5f, 0.5f, 0.5f), floatArrayOf(0.5f, 0.5f, 0.5f), false)
+        val a = FloatArray(S2 * S2)
+        for (i in a.indices) a[i] = if (gate[i]) fine[i] else 0f
+        return clean(a, S2)
+    }
+
+    /** Keeps the biggest connected piece, fills the holes inside it, drops the rest. */
+    private fun clean(a: FloatArray, size: Int): FloatArray {
+        val n = size * size
+        val solid = BooleanArray(n)
+        for (i in 0 until n) solid[i] = a[i] > 0.5f
+        val label = IntArray(n)
+        val stack = IntArray(n)
+        var best = 0
+        var bestCount = 0
+        var cur = 0
+        for (start in 0 until n) {
+            if (!solid[start] || label[start] != 0) continue
+            cur++
+            var sp = 0
+            stack[sp++] = start
+            label[start] = cur
+            var count = 0
+            while (sp > 0) {
+                val p = stack[--sp]
+                count++
+                val x = p % size
+                val y = p / size
+                if (x > 0 && solid[p - 1] && label[p - 1] == 0) { label[p - 1] = cur; stack[sp++] = p - 1 }
+                if (x < size - 1 && solid[p + 1] && label[p + 1] == 0) { label[p + 1] = cur; stack[sp++] = p + 1 }
+                if (y > 0 && solid[p - size] && label[p - size] == 0) { label[p - size] = cur; stack[sp++] = p - size }
+                if (y < size - 1 && solid[p + size] && label[p + size] == 0) { label[p + size] = cur; stack[sp++] = p + size }
+            }
+            if (count > bestCount) { bestCount = count; best = cur }
+        }
+        if (best == 0) return FloatArray(n)
+        val keep = BooleanArray(n)
+        for (i in 0 until n) keep[i] = label[i] == best
+        // holes: everything not reachable from the border without crossing the person
+        val outside = BooleanArray(n)
+        var sp = 0
+        for (x in 0 until size) {
+            if (!keep[x] && !outside[x]) { outside[x] = true; stack[sp++] = x }
+            val b = (size - 1) * size + x
+            if (!keep[b] && !outside[b]) { outside[b] = true; stack[sp++] = b }
+        }
+        for (y in 0 until size) {
+            if (!keep[y * size] && !outside[y * size]) { outside[y * size] = true; stack[sp++] = y * size }
+            val b = y * size + size - 1
+            if (!keep[b] && !outside[b]) { outside[b] = true; stack[sp++] = b }
+        }
+        while (sp > 0) {
+            val p = stack[--sp]
+            val x = p % size
+            val y = p / size
+            if (x > 0 && !keep[p - 1] && !outside[p - 1]) { outside[p - 1] = true; stack[sp++] = p - 1 }
+            if (x < size - 1 && !keep[p + 1] && !outside[p + 1]) { outside[p + 1] = true; stack[sp++] = p + 1 }
+            if (y > 0 && !keep[p - size] && !outside[p - size]) { outside[p - size] = true; stack[sp++] = p - size }
+            if (y < size - 1 && !keep[p + size] && !outside[p + size]) { outside[p + size] = true; stack[sp++] = p + size }
+        }
+        val out = FloatArray(n)
+        for (i in 0 until n) {
+            if (keep[i]) out[i] = a[i]
+            else if (!outside[i]) out[i] = 0.9f      // a hole inside him is him
+        }
+        return out
+    }
+
     private fun sampleMask(mask: FloatArray, mx: Float, my: Float): Float {
-        val x = mx.coerceIn(0f, S - 1.001f)
-        val y = my.coerceIn(0f, S - 1.001f)
+        val x = mx.coerceIn(0f, S2 - 1.001f)
+        val y = my.coerceIn(0f, S2 - 1.001f)
         val x0 = x.toInt(); val y0 = y.toInt()
         val fx = x - x0; val fy = y - y0
-        val x1 = Math.min(S - 1, x0 + 1); val y1 = Math.min(S - 1, y0 + 1)
-        val a = mask[y0 * S + x0] * (1 - fx) + mask[y0 * S + x1] * fx
-        val b = mask[y1 * S + x0] * (1 - fx) + mask[y1 * S + x1] * fx
+        val x1 = Math.min(S2 - 1, x0 + 1); val y1 = Math.min(S2 - 1, y0 + 1)
+        val a = mask[y0 * S2 + x0] * (1 - fx) + mask[y0 * S2 + x1] * fx
+        val b = mask[y1 * S2 + x0] * (1 - fx) + mask[y1 * S2 + x1] * fx
         return a * (1 - fy) + b * fy
     }
 
@@ -198,8 +306,8 @@ object UserPhoto {
     private fun fit(work: Bitmap, mask: FloatArray, mx0: Int, my0: Int, mx1: Int, my1: Int): Bitmap {
         val ww = work.width
         val wh = work.height
-        val sx = ww.toFloat() / S
-        val sy = wh.toFloat() / S
+        val sx = ww.toFloat() / S2
+        val sy = wh.toFloat() / S2
         val personH = (my1 - my0 + 1) * sy
         var k = PERSON_H / personH
         if (k > MAX_ZOOM) k = MAX_ZOOM
