@@ -41,6 +41,7 @@ object LockAssets {
             val cov = alphaCoverage(c)
             if (cov < 0.02f || cov > 0.55f) {
                 UserPhoto.cutFile(ctx).delete()
+                UserPhoto.bgFile(ctx).delete()   // a refused cut takes its background with it
                 reset()
                 return
             }
