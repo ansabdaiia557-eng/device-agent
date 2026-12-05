@@ -126,6 +126,7 @@ internal fun MainActivity.screenSettings(): View {
     card.addView(Ui.space(c, 12))
 
     val baseField = Ui.field(c, "Base URL", prefs.getString("base2", "") ?: "")
+    val keyField = Ui.field(c, "مفتاح API", key2, secret = true)
     card.addView(baseField, Ui.lpFull(c))
     card.addView(Ui.space(c, 8))
 
@@ -182,7 +183,6 @@ internal fun MainActivity.screenSettings(): View {
     card.addView(Ui.space(c, 12))
 
     // key with show/hide
-    val keyField = Ui.field(c, "مفتاح API", key2, secret = true)
     val keyRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     keyRow.addView(keyField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     var shown = false
