@@ -140,7 +140,7 @@ class LockActivity : Activity(), SensorEventListener {
     private lateinit var dateV: LockClockView
     private lateinit var batV: LockBatteryView
     private lateinit var chargeV: LockChargeView
-    private lateinit var slotV: CircleSlotView
+    private lateinit var slotV: SlotCapsuleView
     private lateinit var musicV: LockMusicView
     private var hitMusic = 0
     private var musicMode = 0
@@ -167,6 +167,7 @@ class LockActivity : Activity(), SensorEventListener {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         alive = true
+        Cairo.init(this)
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true) } else {
             @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
@@ -192,7 +193,7 @@ class LockActivity : Activity(), SensorEventListener {
         figure = LockFigureView(this).also { stage.addView(it) }
         stage.addView(dateV)
         batV = LockBatteryView(this).also { stage.addView(it) }
-        slotV = CircleSlotView(this).also { stage.addView(it); it.chargingOwnsSlot = { if (this::chargeV.isInitialized) chargeV.slotMode() != 0 else false } }
+        slotV = SlotCapsuleView(this).also { stage.addView(it); it.chargingOwnsSlot = { if (this::chargeV.isInitialized) chargeV.slotMode() != 0 else false } }
         dim = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f }
         stage.addView(dim)
         cards = LockCardsView(this).also { stage.addView(it) }
@@ -334,6 +335,7 @@ class LockActivity : Activity(), SensorEventListener {
         dateV.alpha = 1f - e
         batV.alpha = 1f - e
         chargeV.expandFade = 1f - e; chargeV.invalidate()
+        slotV.setExpandFade(1f - e)
         musicV.fade = 1f - e; musicV.invalidate()
         if (e > 0.05f) { clock.translationX = 0f; clock.translationY = -40f * dp * e }
     }
@@ -793,6 +795,7 @@ class LockService : android.app.Service() {
         AodState.guardHook = { ev -> onGuardEvent(ev) }
         AodState.guard.darknessFallback = AodPrefs.darkFallback(this@LockService)
         running = true
+        StudyTimer.ensureArmed(this)
         Thread { LockAssets.load(this@LockService) }.start()
         LockSetup.applyLockWallpaper(this)
         if (Sh.granted()) Thread { try { Sh.exec(listOf("pm", "grant", packageName, "android.permission.READ_PHONE_STATE"), 6, 80) } catch (e: Throwable) {} }.start()
@@ -802,5 +805,8 @@ class LockService : android.app.Service() {
 }
 
 class LockBoot : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent?) { if (LockSetup.enabled(c)) LockSetup.startService(c) }
+    override fun onReceive(c: Context, i: Intent?) {
+        StudyTimer.onBoot(c)   // re-arm a live session, or surface a finish that passed while off
+        if (LockSetup.enabled(c)) LockSetup.startService(c)
+    }
 }

@@ -250,7 +250,7 @@ class LockChargeView(ctx: Context) : View(ctx) {
         eta != null -> "Charging • $eta"
         else -> "Charging"
     }
-    /** The settled charge state is the same 96px circle the other states use. */
+    /** The settled charge state is the same capsule the other states use. */
     private fun capsuleRect(): RectF = RectF(Slot.RECT)
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun smooth(a: Float, b: Float, x: Float): Float {
@@ -265,19 +265,19 @@ class LockChargeView(ctx: Context) : View(ctx) {
         val t = if (phase == Phase.DISMISS) dismissT else settle.value
         val cap = capsuleRect()
         val card = RectF(lerp(bigR.left, cap.left, t), lerp(bigR.top, cap.top, t), lerp(bigR.right, cap.right, t), lerp(bigR.bottom, cap.bottom, t))
-        val rad = lerp(44f, cap.width() / 2f, t)
+        val rad = lerp(44f, Slot.RAD, t)
         // pop / dismiss scale about the card centre
         c.save()
         c.scale(popScale.value, popScale.value, card.centerX(), card.centerY())
-        // Clear frosted glass, not a dark plate: the contrast lives in the text shadows.
-        LockGlass.draw(c, card, rad, (255f * master).toInt(), LockAssets.glassPC ?: LockAssets.blurPC, 10, 22, border = false)
+        // Same liquid glass as the capsule: blurred wallpaper, bent edge, two-tone rim.
+        CapsuleDraw.body(c, card, rad, (255f * master).toInt())
         // the big ring shrinks into the circle's ring; the bolt fades as the
         // percentage takes its place inside the disc
-        val rcx = lerp(ringCx, cap.centerX(), t)
+        val rcx = lerp(ringCx, cap.left + 54f, t)
         val rcy = lerp(ringCy, cap.centerY(), t)
-        val rr = lerp(ringR, cap.width() / 2f - 5f, t)
-        ChargeDraw.ring(c, rcx, rcy, rr, lerp(9.5f, 4.5f, t), level, sweep.value,
-            (255f * master).toInt(), 170, boltHalfH = lerp(62f, 16f, t),
+        val rr = lerp(ringR, 30f, t)
+        ChargeDraw.ring(c, rcx, rcy, rr, lerp(9.5f, 7f, t), level, sweep.value,
+            (255f * master).toInt(), 70, boltHalfH = lerp(62f, 16f, t),
             boltAlpha = (255f * master * (1f - smooth(0.2f, 0.75f, t))).toInt().coerceIn(0, 255))
         // big texts fade out as the card shrinks
         val bigA = (master * (1f - smooth(0f, 0.55f, t))).coerceIn(0f, 1f)
@@ -287,13 +287,13 @@ class LockChargeView(ctx: Context) : View(ctx) {
             linePaint.alpha = (225f * bigA).toInt()
             c.drawText(bigLine(), 360f, 1013f, linePaint)
         }
-        // the percentage fades in inside the circle as the bolt goes
+        // the capsule line fades in beside the ring as the bolt goes
         val capA = (master * smooth(0.45f, 1f, t)).coerceIn(0f, 1f)
         if (capA > 0.01f) {
-            capPaint.textAlign = Paint.Align.CENTER
-            capPaint.textSize = 22f
+            capPaint.textAlign = Paint.Align.LEFT
+            capPaint.textSize = 31f
             capPaint.alpha = (255f * capA).toInt()
-            c.drawText("$level%", cap.centerX(), cap.centerY() + 8f, capPaint)
+            c.drawText(capsuleText(), cap.left + 104f, cap.centerY() + 11f, capPaint)
         }
         c.restore()
         c.restore()

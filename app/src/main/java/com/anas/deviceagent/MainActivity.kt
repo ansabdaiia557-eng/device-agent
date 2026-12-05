@@ -253,13 +253,18 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("lock_on", on).apply(); if (on) LockSetup.startService(this@MainActivity) else stopService(Intent(this@MainActivity, LockService::class.java)); Toast.makeText(this@MainActivity, if (on) "تم، اقفل الشاشة وافتحها" else "اتقفلت", Toast.LENGTH_SHORT).show() }
         }
         val studyBtn = Button(this@MainActivity)
+        val pauseBtn = Button(this@MainActivity)
         fun refreshStudy() {
             val st = StudyTimer.session(this@MainActivity)
             studyBtn.text = when {
                 st == null -> "ابدأ جلسة ${StudyTimer.duration(this@MainActivity)} دقيقة"
                 st.running -> "جلسة شغالة · باقي ${st.clock()} — اضغط للإلغاء"
+                st.paused -> "جلسة موقوفة · باقي ${st.clock()} — اضغط للمسح"
                 else -> "خلصت الجلسة — اضغط للمسح"
             }
+            pauseBtn.text = if (st != null && st.paused) "استكمال الجلسة" else "إيقاف مؤقت"
+            pauseBtn.isEnabled = st != null && (st.running || st.paused)
+            pauseBtn.alpha = if (pauseBtn.isEnabled) 1f else 0.4f
         }
         val wpPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -310,24 +315,39 @@ class MainActivity : Activity() {
                 val st = StudyTimer.session(this@MainActivity)
                 when {
                     st == null -> StudyTimer.start(this@MainActivity, StudyTimer.duration(this@MainActivity))
-                    st.running -> StudyTimer.cancel(this@MainActivity)
+                    st.running || st.paused -> StudyTimer.cancel(this@MainActivity)
                     else -> StudyTimer.dismissDone(this@MainActivity)
                 }
                 refreshStudy()
             }
+            pauseBtn.setOnClickListener {
+                val st = StudyTimer.session(this@MainActivity)
+                when {
+                    st == null -> {}
+                    st.paused -> StudyTimer.resume(this@MainActivity)
+                    st.running -> StudyTimer.pause(this@MainActivity)
+                    else -> {}
+                }
+                refreshStudy()
+            }
             refreshStudy()
-            addView(studyDurBtn); addView(studyBtn)
+            addView(studyDurBtn); addView(studyBtn); addView(pauseBtn)
             addView(android.widget.CheckBox(this@MainActivity).apply {
-                text = "الدايرة تظهر على شاشة القفل (المذاكرة والامتحان وعدم الإزعاج والنوم)"
+                text = "الكبسولة تظهر على شاشة القفل (المذاكرة والامتحان وعدم الإزعاج والنوم)"
                 isChecked = StudyTimer.onLock(this@MainActivity)
                 setOnCheckedChangeListener { _, on -> StudyTimer.setOnLock(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() }
+            })
+            addView(android.widget.CheckBox(this@MainActivity).apply {
+                text = "اهتزاز وإشعار لما الجلسة تخلص (لو الشاشة مش شايفاها)"
+                isChecked = StudyTimer.alert(this@MainActivity)
+                setOnCheckedChangeListener { _, on -> StudyTimer.setAlert(this@MainActivity, on); Toast.makeText(this@MainActivity, if (on) "تم، هنبهك لما الجلسة تخلص" else "اتقفل، مش هينبهك", Toast.LENGTH_SHORT).show() }
             })
             addView(android.widget.CheckBox(this@MainActivity).apply {
                 text = "تظهر على الشاشة الدائمة (بالدقايق)"
                 isChecked = StudyTimer.onAod(this@MainActivity)
                 setOnCheckedChangeListener { _, on -> StudyTimer.setOnAod(this@MainActivity, on); Toast.makeText(this@MainActivity, "تم", Toast.LENGTH_SHORT).show() }
             })
-            addView(TextView(this@MainActivity).apply { text = "الجلسة بتتحسب بالوقت الحقيقي، فلو قفلت الشاشة التايمر بيكمل لوحده. العدّاد مش بيشتغل غير والتايمر ظاهر، والشاشة الدائمة بتحدّثه مرة في الدقيقة."; textSize = 12f })
+            addView(TextView(this@MainActivity).apply { text = "الجلسة بتتحسب بالوقت الحقيقي، فلو قفلت الشاشة التايمر بيكمل لوحده. الكبسولة مش بتتحدث غير وهي ظاهرة، والشاشة الدائمة بتحدّثه مرة في الدقيقة. الإيقاف المؤقت والاستكمال من هنا بس، مش من شاشة القفل."; textSize = 12f })
             addView(TextView(this@MainActivity).apply { text = "الامتحانات (عدّاد في نفس الكبسولة تحت الساعة)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             val examBox = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
             fun refreshExams() {
