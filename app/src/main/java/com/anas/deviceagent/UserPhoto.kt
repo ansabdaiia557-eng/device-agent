@@ -142,7 +142,8 @@ object UserPhoto {
             return "error: مقدرتش أفصل شخص عن الخلفية في الصورة دي (القص طلع الصورة كلها) فمش هحطها. " +
                 "جرّب صورة حقيقية فيها شخص والخلفية باينة حواليه، وشاشة القفل زي ما هي"
 
-        val layer = try { fit(work, mask, mx0, my0, mx1, my1) } catch (e: Throwable) {
+        val pl = try { place(work, mx0, mx1) } catch (e: Throwable) { Place(1f, 0f, 0f) }
+        val layer = try { fit(work, mask, pl) } catch (e: Throwable) {
             return "error: التركيب فشل (${e.javaClass.simpleName})"
         }
         // Final checker: the finished layer is measured before anything is applied.
@@ -151,21 +152,41 @@ object UserPhoto {
             cutFile(c).outputStream().use { layer.compress(Bitmap.CompressFormat.WEBP, 95, it) }
             if (!exists(c)) return "error: الملف مش موجود بعد الحفظ"
             try {
-                val pl = plate(work)
-                bgFile(c).outputStream().use { o -> pl.compress(Bitmap.CompressFormat.WEBP, 90, o) }
+                val bgp = plate(work, pl)
+                bgFile(c).outputStream().use { o -> bgp.compress(Bitmap.CompressFormat.WEBP, 90, o) }
                 // the liquid glass samples a pre-blurred copy of what is behind it, so the
                 // plates are made here, from this photo, and kept next to it
-                glassFile(c).outputStream().use { o -> small(pl).compress(Bitmap.CompressFormat.WEBP, 88, o) }
+                glassFile(c).outputStream().use { o -> small(bgp).compress(Bitmap.CompressFormat.WEBP, 88, o) }
                 val comp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
-                Canvas(comp).apply { drawBitmap(pl, 0f, 0f, null); drawBitmap(layer, 0f, 0f, null) }
+                Canvas(comp).apply { drawBitmap(bgp, 0f, 0f, null); drawBitmap(layer, 0f, 0f, null) }
                 glasscFile(c).outputStream().use { o -> small(comp).compress(Bitmap.CompressFormat.WEBP, 88, o) }
-                if (comp !== pl && comp !== layer) comp.recycle()
+                if (comp !== bgp && comp !== layer) comp.recycle()
             } catch (e: Throwable) { bgFile(c).delete(); glassFile(c).delete(); glasscFile(c).delete() }
             LockAssets.reset()
             "ok: صورتك بقت صورة القفل، والشخص اتقص على الموبايل · اقفل الشاشة وافتحها"
         } catch (e: Throwable) {
             "error: الحفظ فشل (${e.javaClass.simpleName})"
         }
+    }
+
+    /** One transform shared by the background and the person layer, so they always line up. */
+    private class Place(val s: Float, val dx: Float, val dy: Float)
+
+    /**
+     * Where the photo sits in the frame: scaled to cover, then shifted so the person's own
+     * centre lands on the middle of the screen, zooming only as much as that needs so the
+     * frame stays covered. Vertically it stays centred.
+     */
+    private fun place(work: Bitmap, mx0: Int, mx1: Int): Place {
+        val ww = work.width.toFloat()
+        val wh = work.height.toFloat()
+        val s0 = Math.max(W / ww, H / wh)
+        val cx = (((mx0 + mx1) / 2f) + 0.5f) * (ww / S2)
+        var s = s0
+        if (cx > 0.5f) s = Math.max(s, W / (2f * cx))
+        if (ww - cx > 0.5f) s = Math.max(s, W / (2f * (ww - cx)))
+        if (s > s0 * 3f) s = s0 * 3f
+        return Place(s, s * cx - W / 2f, (H - wh * s) / 2f)
     }
 
     /**
@@ -175,14 +196,20 @@ object UserPhoto {
      * so he lands exactly where he already is in the background: one sharp picture, with
      * the clock passing behind him.
      */
-    private fun plate(work: Bitmap): Bitmap {
+    private fun plate(work: Bitmap, pl: Place): Bitmap {
         val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val cv = Canvas(out)
-        val s = Math.max(W.toFloat() / work.width, H.toFloat() / work.height)
+        val s = pl.s
         val dw = work.width * s
         val dh = work.height * s
         val p = Paint(Paint.FILTER_BITMAP_FLAG)
-        cv.drawBitmap(work, null, RectF((W - dw) / 2f, (H - dh) / 2f, (W + dw) / 2f, (H + dh) / 2f), p)
+        val left = -pl.dx
+        val right = (pl.dx + W) - dw
+        // A band the photo does not reach is filled with the photo's own edge, stretched and
+        // softened: no empty edge, no border line, and nothing repeated.
+        if (left > 0.5f) band(cv, work, true, 0f, left, s, p)
+        if (right > 0.5f) band(cv, work, false, dw - pl.dx, right, s, p)
+        cv.drawBitmap(work, null, RectF(-pl.dx, -pl.dy, -pl.dx + dw, -pl.dy + dh), p)
         // darken this layer only, never what is drawn above it
         p.colorFilter = PorterDuffColorFilter(Color.rgb(150, 154, 162), PorterDuff.Mode.MULTIPLY)
         p.shader = LinearGradient(0f, 0f, 0f, H * 0.62f,
@@ -199,8 +226,9 @@ object UserPhoto {
      * design space and costs one bitmap draw per surface.
      */
     private fun small(src: Bitmap): Bitmap {
-        val w = 240
-        val h = Math.max(8, Math.round(240f * H / W))
+        val sc = Math.max(1, src.width / 240)
+        val w = Math.max(8, src.width / sc)
+        val h = Math.max(8, src.height / sc)
         var a = IntArray(w * h)
         Bitmap.createScaledBitmap(src, w, h, true).getPixels(a, 0, w, 0, 0, w, h)
         var b = IntArray(w * h)
@@ -228,6 +256,19 @@ object UserPhoto {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(a, 0, w, 0, 0, w, h)
         return out
+    }
+
+    /** Stretches one edge column of the photo across a gap and softens it vertically. */
+    private fun band(cv: Canvas, work: Bitmap, fromLeft: Boolean, x: Float, w: Float, s: Float, p: Paint) {
+        try {
+            val col = 2
+            val sx = if (fromLeft) 0 else Math.max(0, work.width - col)
+            val strip = Bitmap.createBitmap(work, sx, 0, Math.min(col, work.width), work.height)
+            val soft = Bitmap.createScaledBitmap(strip, Math.max(1, col), Math.max(8, work.height / 8), true)
+            cv.drawBitmap(soft, null, RectF(x, 0f, x + w, H.toFloat()), p)
+            if (strip !== soft) strip.recycle()
+            soft.recycle()
+        } catch (e: Throwable) {}
     }
 
     /** Decodes, applies the EXIF rotation and keeps it small enough to work on. */
@@ -481,12 +522,12 @@ object UserPhoto {
      * Builds the person layer with exactly the mapping the background uses (cover, centred),
      * so the sharp person sits precisely over himself in the background.
      */
-    private fun fit(work: Bitmap, mask: FloatArray, mx0: Int, my0: Int, mx1: Int, my1: Int): Bitmap {
+    private fun fit(work: Bitmap, mask: FloatArray, pl: Place): Bitmap {
         val ww = work.width
         val wh = work.height
-        val s = Math.max(W.toFloat() / ww, H.toFloat() / wh)
-        val dx = (W - ww * s) / 2f
-        val dy = (H - wh * s) / 2f
+        val s = pl.s
+        val dx = pl.dx
+        val dy = pl.dy
         val src = IntArray(ww * wh)
         work.getPixels(src, 0, ww, 0, 0, ww, wh)
         val out = IntArray(W * H)
