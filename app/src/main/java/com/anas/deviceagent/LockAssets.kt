@@ -29,12 +29,18 @@ object LockAssets {
     }
 
     @Synchronized fun load(ctx: Context) {
-        if (cut != null) return
+        if (cut != null && glassPC != null) return
         try {
             // Nothing is shipped: the only person layer there is is the one cut from his photo on his phone.
             // the old build's background photo is gone for good: only the person layer is kept
             try { java.io.File(ctx.filesDir, "user_photo.jpg").delete() } catch (e: Throwable) {}
-            if (!UserPhoto.exists(ctx)) { reset(); return }
+            if (!UserPhoto.exists(ctx)) {
+                reset()
+                // no photo: the glass still refracts the app's own dark surface
+                val dark = small(darkPlate())
+                glassP = dark; blurP = dark; glassPC = dark; blurPC = dark
+                return
+            }
             val c = UserPhoto.cut(ctx) ?: return
             // A layer that covers the frame came from a bad mask. It must never be drawn
             // over the clock, so it is thrown away and the lock stays dark.
@@ -47,10 +53,37 @@ object LockAssets {
             }
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
-            photo = UserPhoto.bg(ctx)
-            blurP = null; blurPC = null; glassP = null; glassPC = null
+            val pl = UserPhoto.bg(ctx)
+            photo = pl
+            // The liquid glass refracts a pre-blurred copy of what is behind it. The plates are
+            // made from his photo when he sets it; if an older install has none, they are made
+            // here from what is on the phone, and on the dark surface from the dark surface.
+            val behind = pl ?: darkPlate()
+            glassP = UserPhoto.glass(ctx) ?: small(behind)
+            val front = UserPhoto.glassc(ctx) ?: run {
+                val comp = Bitmap.createBitmap(behind.width, behind.height, Bitmap.Config.ARGB_8888)
+                Canvas(comp).apply { drawBitmap(behind, 0f, 0f, null); drawBitmap(c, 0f, 0f, null) }
+                small(comp)
+            }
+            glassPC = front
+            blurP = glassP
+            blurPC = glassPC
         } catch (e: Throwable) {}
     }
+
+    /** The app's own dark surface, as a bitmap, so the glass has something to refract without a photo. */
+    private fun darkPlate(): Bitmap {
+        val b = Bitmap.createBitmap(UserPhoto.W, UserPhoto.H, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        cv.drawRect(0f, 0f, UserPhoto.W.toFloat(), UserPhoto.H.toFloat(),
+            Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 0f, UserPhoto.H.toFloat(),
+                android.graphics.Color.rgb(13, 15, 19), android.graphics.Color.BLACK,
+                android.graphics.Shader.TileMode.CLAMP) })
+        return b
+    }
+
+    /** 240 wide, box blur radius 5, two passes: the recipe the glass was designed around. */
+    private fun small(src: Bitmap): Bitmap = blur(src, Math.max(1, src.width / 240), 5)
 
     /** How much of the frame the person layer actually covers, sampled. */
     private fun alphaCoverage(b: Bitmap): Float {

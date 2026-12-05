@@ -41,6 +41,8 @@ object UserPhoto {
     const val H = 1600
     private const val CUT = "user_cut.webp"
     private const val BG = "user_bg.webp"
+    private const val GLASS = "user_glass.webp"      // light-blur of the background, for the clock
+    private const val GLASSC = "user_glassc.webp"    // light-blur of background + him, for what sits in front
     // stage 1: rough person, stage 2: edges and hair, stage 3: cleanup. All on the phone.
     private const val MODEL_ROUGH = "u2netp.onnx"     // 4.6 MB, whole-body salient object
     private const val MODEL_EDGE = "modnet.onnx"      // 25.9 MB, portrait matting
@@ -56,6 +58,15 @@ object UserPhoto {
 
     fun cutFile(c: Context) = File(c.filesDir, CUT)
     fun bgFile(c: Context) = File(c.filesDir, BG)
+
+    fun glassFile(c: Context) = File(c.filesDir, GLASS)
+    fun glasscFile(c: Context) = File(c.filesDir, GLASSC)
+
+    fun glass(c: Context): Bitmap? = load(glassFile(c))
+    fun glassc(c: Context): Bitmap? = load(glasscFile(c))
+    private fun load(f: File): Bitmap? = try {
+        if (f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath) else null
+    } catch (e: Throwable) { null }
 
     /** The blurred, darkened copy of the same photo that sits behind him. */
     fun bg(c: Context): Bitmap? = try {
@@ -74,6 +85,8 @@ object UserPhoto {
     fun clear(c: Context): String {
         cutFile(c).delete()
         bgFile(c).delete()
+        glassFile(c).delete()
+        glasscFile(c).delete()
         LockAssets.reset()
         return "ok: صورتك اتشالت من الموبايل، وشاشة القفل رجعت سودا زي الأول"
     }
@@ -140,7 +153,14 @@ object UserPhoto {
             try {
                 val pl = plate(work)
                 bgFile(c).outputStream().use { o -> pl.compress(Bitmap.CompressFormat.WEBP, 90, o) }
-            } catch (e: Throwable) { bgFile(c).delete() }
+                // the liquid glass samples a pre-blurred copy of what is behind it, so the
+                // plates are made here, from this photo, and kept next to it
+                glassFile(c).outputStream().use { o -> small(pl).compress(Bitmap.CompressFormat.WEBP, 88, o) }
+                val comp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+                Canvas(comp).apply { drawBitmap(pl, 0f, 0f, null); drawBitmap(layer, 0f, 0f, null) }
+                glasscFile(c).outputStream().use { o -> small(comp).compress(Bitmap.CompressFormat.WEBP, 88, o) }
+                if (comp !== pl && comp !== layer) comp.recycle()
+            } catch (e: Throwable) { bgFile(c).delete(); glassFile(c).delete(); glasscFile(c).delete() }
             LockAssets.reset()
             "ok: صورتك بقت صورة القفل، والشخص اتقص على الموبايل · اقفل الشاشة وافتحها"
         } catch (e: Throwable) {
@@ -170,6 +190,43 @@ object UserPhoto {
         cv.drawRect(0f, 0f, W.toFloat(), H.toFloat(), p)
         p.colorFilter = null
         p.shader = null
+        return out
+    }
+
+    /**
+     * The glass plates: a small downsample (240 wide, the design's full frame), then a box
+     * blur of radius 5 twice. Drawn scaled back up by the glass, so it is aligned with the
+     * design space and costs one bitmap draw per surface.
+     */
+    private fun small(src: Bitmap): Bitmap {
+        val w = 240
+        val h = Math.max(8, Math.round(240f * H / W))
+        var a = IntArray(w * h)
+        Bitmap.createScaledBitmap(src, w, h, true).getPixels(a, 0, w, 0, 0, w, h)
+        var b = IntArray(w * h)
+        val r = 5
+        repeat(2) {
+            for (y in 0 until h) for (x in 0 until w) {
+                var sr = 0; var sg = 0; var sb = 0; var n = 0
+                for (k in -r..r) {
+                    val q = a[y * w + (x + k).coerceIn(0, w - 1)]
+                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
+                }
+                b[y * w + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+            }
+            val t = a; a = b; b = t
+            for (y in 0 until h) for (x in 0 until w) {
+                var sr = 0; var sg = 0; var sb = 0; var n = 0
+                for (k in -r..r) {
+                    val q = a[(y + k).coerceIn(0, h - 1) * w + x]
+                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
+                }
+                b[y * w + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+            }
+            val t2 = a; a = b; b = t2
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(a, 0, w, 0, 0, w, h)
         return out
     }
 
