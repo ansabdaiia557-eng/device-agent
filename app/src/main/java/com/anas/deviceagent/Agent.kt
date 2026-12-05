@@ -75,7 +75,9 @@ Every value is free-form inside those bounds, not limited to the presets the set
 Music: action "now_playing" returns the current track info (title/artist/state/app). Use it when the user mentions the current song.
 Installed apps: action "list_apps" with optional "filter" (app name or package part, Arabic or English) lists "App name → package.id" lines. Use it when the user asks for installed apps or a package name.
 Actions: shell ("command"), script ("commands"), set_wallpaper, now_playing, done ("message" = short result for the user), fail ("message" = why).
-Rules: Never enter passwords or payment details, never send money or messages unless the goal says so. Answer "message" in the user's language. Be efficient, few steps."""
+Rules: Never enter passwords or payment details, never send money or messages unless the goal says so. Answer "message" in the user's language. Be efficient, few steps.
+MULTI-PART GOALS: the user often asks for several things in one message, e.g. "close the floating notifications, add the chemistry exam on 6 January, and change the wallpaper to the moon". Do all of it inside this one task, one action per step, in the order asked: after each step take the next unfinished part. Never answer that several requests cannot be done in one response, and never ask the user to send them one by one. When every part is done, answer "done" with a message that lists what happened for each part in one short line per part. Stop early only when the app asks for a confirmation, or when a part is genuinely impossible after trying it.
+The user's message may also be a single short command; then one step is enough."""
 
     fun start(ctx: Context, goal0: String, imgLocal: String? = null, imgShell: String? = null) {
         var goal = goal0
@@ -304,10 +306,12 @@ Rules: Never enter passwords or payment details, never send money or messages un
     private fun loop(goal: String) {
         val history = ArrayList<String>()
         var bad = 0
+        var failNudged = false
         for (step in 1..MAX_STEPS) {
             if (stop) { say("⏹ اتوقف"); return }
             val prompt = "GOAL: $goal\n\nSTEPS SO FAR:\n" +
-                (if (history.isEmpty()) "(none)" else history.takeLast(6).joinToString("\n"))
+                (if (history.isEmpty()) "(none)" else history.takeLast(8).joinToString("\n")) +
+                "\n\nDo it one action per step. If the goal has several parts, do the next unfinished part now and keep going until every part is done; do not reply that they need separate requests."
             val raw = generate(prompt)
             val j = try { JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) }
             catch (e: Exception) {
@@ -316,11 +320,20 @@ Rules: Never enter passwords or payment details, never send money or messages un
                 history.add("(model reply was not valid JSON)"); continue
             }
             val action = j.optString("action")
-            val thought = j.optString("thought")
             if (stop) { say("⏹ اتوقف"); return }
             if (action == "done") { say("✅ " + j.optString("message", "تم")); return }
-            if (action == "fail") { say("🛑 " + j.optString("message", "مقدرتش")); return }
-            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs") { history.add("$step. $action → not possible: only shell commands exist. Use shell or answer fail"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
+            if (action == "fail") {
+                if (!failNudged) {
+                    failNudged = true
+                    history.add("$step. tried to fail: " + j.optString("message").take(200) +
+                        " → not accepted: if any part of the goal is still doable, do the next part now")
+                    say("↩️ بحاول أكمّل الأجزاء الباقية")
+                    continue
+                }
+                say("🛑 " + j.optString("message", "مقدرتش"))
+                return
+            }
+            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
             val result: String
             val desc: String
             if (action == "script") {
@@ -378,7 +391,7 @@ Rules: Never enter passwords or payment details, never send money or messages un
                 result = shell(j.optString("command"))
                 desc = "shell `${j.optString("command")}`"
             }
-            say("$step. $desc → ${if (action == "list_apps") result.take(6000) else result.take(160)}" + (if (thought.isNotBlank()) "\n   $thought" else ""))
+            say("$step. $desc → ${if (action == "list_apps") result.take(6000) else result.take(160)}")
             history.add("$step. $desc → ${result.take(700)}")
             Thread.sleep(300)
         }
