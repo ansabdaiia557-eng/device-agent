@@ -21,6 +21,11 @@ android {
             keyPassword = "deviceagent"
         }
     }
+    // his phone is arm64 (realme 7 Pro); shipping the other CPU architectures
+    // would add ~55MB of native libraries for no reason
+    defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("fixed")
