@@ -304,7 +304,7 @@ The user's message may also be a single short command; then one step is enough."
     /** State before the first change of this task, so one undo puts the whole task back. */
     @Volatile private var runSnapshot: Map<String, Any?>? = null
     @Volatile private var runSystemUndo: Map<String, String>? = null
-    @Volatile private val runChanges = java.util.Collections.synchronizedList(ArrayList<String>())
+    private val runChanges = java.util.Collections.synchronizedList(ArrayList<String>())
 
     fun canUndo(): Boolean = runSnapshot != null
 
