@@ -49,6 +49,23 @@ object LockAssets {
         } catch (e: Throwable) {}
     }
 
+    /** How much of the frame the person layer actually covers, sampled. */
+    private fun alphaCoverage(b: Bitmap): Float {
+        var hit = 0
+        var n = 0
+        var y = 0
+        while (y < b.height) {
+            var x = 0
+            while (x < b.width) {
+                if ((b.getPixel(x, y) ushr 24) > 40) hit++
+                n++
+                x += 4
+            }
+            y += 4
+        }
+        return if (n == 0) 0f else hit.toFloat() / n
+    }
+
     private fun glassBlur(src: Bitmap): Bitmap {
         val scale = Math.max(1, src.width / 240)
         return blur(src, scale, 5)
