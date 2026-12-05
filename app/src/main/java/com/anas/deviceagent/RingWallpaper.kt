@@ -582,8 +582,12 @@ class RingWallpaper : WallpaperService() {
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
+        private var idleKey = 0
+
         private fun step() {
             if (!visible || !surfaceAlive) return
+            // Game mode: no frames at all while a game is in front.
+            if (GameMode.active) { h.postDelayed(tick, 3000L); return }
             // Home screen only, as far as the app can own it: no frames while the lock is up.
             if (WpGate.locked(this@RingWallpaper)) { h.postDelayed(tick, 1200L); return }
             applyScale(NotifState.locked(this@RingWallpaper))
@@ -597,8 +601,17 @@ class RingWallpaper : WallpaperService() {
                 stopViz()
                 bass = 0f; mid = 0f; high = 0f
                 if (now - lastMeta > 3000) { lastMeta = now; MusicState.refresh(this@RingWallpaper) }
-                render(false, false, now)
-                h.postDelayed(tick, if (blackIdle) (if (idleSince > 0L && now - idleSince < 1700L) 16L else 1000L) else if (WpExtras.lowBattery(this@RingWallpaper)) 66L else 33L)
+                // Idle: draw one frame when something actually changed, and park. The
+                // scene used to be redrawn 30 times a second with nothing moving on it.
+                val settle = idleSince > 0L && now - idleSince < Motion.SETTLE_WINDOW
+                val ambient = Motion.on(this@RingWallpaper) && !blackIdle
+                val key = java.util.Objects.hash(MusicState.mode, NotifState.version, now / 60000, settle, ambient)
+                if (key != idleKey) { idleKey = key; render(false, false, now) }
+                h.postDelayed(tick, when {
+                    settle -> Motion.settleMs(this@RingWallpaper)
+                    ambient -> Motion.settleMs(this@RingWallpaper)
+                    else -> Motion.pollMs(this@RingWallpaper)
+                })
                 return
             }
             startViz()
@@ -607,7 +620,7 @@ class RingWallpaper : WallpaperService() {
             if (viz != null && !vizLive && now - vizStart > 4000) { stopViz(); vizStart = now; vizFailed = false }
             MusicState.mode = if (vizLive) "visualizer" else "simple"
             render(true, vizLive, now)
-            val target = (if (NotifState.locked(this@RingWallpaper)) 16L else 40L) * (if (WpExtras.lowBattery(this@RingWallpaper)) 2L else 1L)
+            val target = Motion.musicMs(this@RingWallpaper)
             h.postDelayed(tick, Math.max(1L, target - (System.currentTimeMillis() - now)))
         }
 

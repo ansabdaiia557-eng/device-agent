@@ -27,7 +27,7 @@ object LockAssets {
     @Synchronized fun quickPhoto(ctx: Context) {
         if (photo != null) return
         try {
-            photo = if (UserPhoto.orig(ctx)) BitmapFactory.decodeStream(ctx.assets.open(ORIG_BG)) else UserPhoto.bg(ctx)
+            photo = if (UserPhoto.orig(ctx)) Img.coverAsset(ctx, ORIG_BG, LockDesign.W.toInt(), LockDesign.H.toInt(), opaque = true) else UserPhoto.bg(ctx)
         } catch (e: Throwable) {}
     }
 
@@ -40,7 +40,8 @@ object LockAssets {
     /** Decodes the baked layers. Nothing is cut, nothing is blurred, nothing is made. */
     private fun loadOrig(ctx: Context): Boolean = try {
         val a = ctx.assets
-        val bg = BitmapFactory.decodeStream(a.open(ORIG_BG)) ?: return false
+        // the baked background is opaque: RGB_565 at the lock's own size, half the bytes
+        val bg = Img.coverAsset(ctx, ORIG_BG, LockDesign.W.toInt(), LockDesign.H.toInt(), opaque = true) ?: return false
         val cu = BitmapFactory.decodeStream(a.open(ORIG_CUT)) ?: return false
         val p = BitmapFactory.decodeStream(a.open(ORIG_P)) ?: return false
         val pc = BitmapFactory.decodeStream(a.open(ORIG_PC)) ?: return false

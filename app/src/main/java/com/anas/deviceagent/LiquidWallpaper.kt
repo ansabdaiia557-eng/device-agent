@@ -563,8 +563,12 @@ class LiquidWallpaper : WallpaperService() {
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
+        private var idleKey = 0
+
         private fun step() {
             if (!visible || !surfaceAlive) return
+            // Game mode: no frames at all while a game is in front.
+            if (GameMode.active) { h.postDelayed(tick, 3000L); return }
             // Home screen only, as far as the app can own it: no frames while the lock is up.
             if (WpGate.locked(this@LiquidWallpaper)) { h.postDelayed(tick, 1200L); return }
             applyScale(NotifState.locked(this@LiquidWallpaper))
@@ -578,8 +582,15 @@ class LiquidWallpaper : WallpaperService() {
                 stopViz()
                 bass = 0f; mid = 0f; high = 0f
                 if (now - lastMeta > 3000) { lastMeta = now; MusicState.refresh(this@LiquidWallpaper) }
-                render(false, false, now)
-                h.postDelayed(tick, if (blackIdle) (if (idleSince > 0L && now - idleSince < 1700L) 16L else 1000L) else if (WpExtras.lowBattery(this@LiquidWallpaper)) 66L else 33L)
+                val settle = idleSince > 0L && now - idleSince < Motion.SETTLE_WINDOW
+                val ambient = Motion.on(this@LiquidWallpaper) && !blackIdle
+                val key = java.util.Objects.hash(MusicState.mode, NotifState.version, now / 60000, settle, ambient)
+                if (key != idleKey) { idleKey = key; render(false, false, now) }
+                h.postDelayed(tick, when {
+                    settle -> Motion.settleMs(this@LiquidWallpaper)
+                    ambient -> Motion.settleMs(this@LiquidWallpaper)
+                    else -> Motion.pollMs(this@LiquidWallpaper)
+                })
                 return
             }
             startViz()
@@ -588,7 +599,7 @@ class LiquidWallpaper : WallpaperService() {
             if (viz != null && !vizLive && now - vizStart > 4000) { stopViz(); vizStart = now; vizFailed = false }
             MusicState.mode = if (vizLive) "visualizer" else "simple"
             render(true, vizLive, now)
-            val target = (if (NotifState.locked(this@LiquidWallpaper)) 42L else 66L) * (if (WpExtras.lowBattery(this@LiquidWallpaper)) 2L else 1L)
+            val target = Motion.musicMs(this@LiquidWallpaper)
             h.postDelayed(tick, Math.max(1L, target - (System.currentTimeMillis() - now)))
         }
 

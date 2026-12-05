@@ -695,6 +695,12 @@ class LockService : android.app.Service() {
     }
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
+            // Game mode: nothing of ours is drawn while a game is in front.
+            if (i?.action == GameMode.ACTION) {
+                if (i.getBooleanExtra("on", false)) { LockService.hideShield(0); AodState.finishIfShowing() }
+                return
+            }
+            if (GameMode.active) { LockService.hideShield(0); return }
             if (i?.action == Intent.ACTION_SCREEN_ON) {
                 if (AodState.active) return // the Always-On screen turned the display on itself
                 // A real user wake (power / double-tap / raise) always releases the
@@ -795,7 +801,8 @@ class LockService : android.app.Service() {
             val n = android.app.Notification.Builder(this, "lock").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Lock screen active").setOngoing(true).build()
             startForeground(77, n)
         } catch (e: Throwable) { LockSetup.log(this, "startForeground failed: ${e.javaClass.simpleName}") }
-        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON) }); reg = true } catch (e: Throwable) {} }
+        if (!reg) { try { registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF).also { it.addAction(Intent.ACTION_SCREEN_ON); it.addAction(GameMode.ACTION) }); reg = true } catch (e: Throwable) {} }
+        GameMode.watch(this)
         AodState.guardHook = { ev -> onGuardEvent(ev) }
         AodState.guard.darknessFallback = AodPrefs.darkFallback(this@LockService)
         running = true

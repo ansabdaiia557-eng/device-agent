@@ -242,7 +242,7 @@ object StudyTimer {
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(4712, n)
+            if (!GameMode.active) nm.notify(4712, n)
         } catch (e: Throwable) {}
     }
 

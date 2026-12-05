@@ -35,7 +35,7 @@ object Agent {
     }
 
     private const val SYSTEM = """You control an Android phone for the user. Reply with ONE JSON object only:
-{"thought": "short", "parts": 1, "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|photo|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
+{"thought": "short", "parts": 1, "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|photo|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "app": "com.tencent.ig", "screen": "settings", "key": "wp_motion", "value": "off", "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
 PREFER "shell": it runs invisibly in the background as the Android shell user (screen does not move). Put one command in "command" (no pipes, no redirects, no && or ;). Examples:
 - airplane mode: cmd connectivity airplane-mode enable|disable
 - Wi-Fi: svc wifi enable|disable   (if that fails: cmd wifi set-wifi-enabled enabled|disabled)
@@ -64,6 +64,9 @@ Wallpaper: action "set_wallpaper" changes the real wallpaper invisibly. Optional
 Live music wallpaper (moves with the beat): action "wallpaper_base" (optional "path", default = attached image) makes the image the base of the live wallpaper app. Use it when the user wants a wallpaper that moves/reacts to music. "set_wallpaper" is the static one.
 Wallpaper style: when the user describes how the live wallpaper should look/animate (waves, particles, lights, flicker, shake, colours, intensity, where effects sit), use action "set_wallpaper_style" (the app reads the user's full message itself, you may leave "text" empty). "reset_wallpaper_style" returns to the default cinematic style. Do not use shell for this. A scene only becomes visible when the app's own live wallpaper is the one running; the action checks that and, when it is not, returns an error and opens the picker. Then tell the user to tap confirm once, and never say the wallpaper changed when the action returned an error.
 Idle black: action "set_wallpaper_idle_black" with "on": true/false (when nothing is playing the wallpaper is plain black). Skip buttons: action "set_wallpaper_skip" with "on": true/false shows or hides the previous/next buttons on the code scene (play/pause stays). Lock-screen notifications: action "set_wallpaper_lock_notifs" with "on": true/false draws the phone's notifications as styled glass cards in the wallpaper on the lock screen only (the user must turn off system lock-screen notifications in Android settings once).
+Opening a screen: action "open" with "screen" set to one of chat, settings, provider, terminal, wallpaper, photo, exams, study, sleep, notif, capsule, aod, lock, game, setup. Use it whenever he says افتح أو وريني حاجة جوه التطبيق, e.g. "افتح الإعدادات" → open/settings, "افتح الصورة" → open/photo. Do not use shell for this.
+Changing any switch or value: action "set" with "key" and "value". Keys: wp_motion (on/off), game_mode, aod_on, lock_on, wp_lock_notifs, wp_black_idle, wp_skip, wp_fly, sleep_on, sleep_from (minutes from midnight), sleep_to, study_dur (1-240), study_lock, study_aod, base2, model2, key2. For anything else use its own action (photo, study, exam, sleep, aod, notifications, set_wallpaper_*). The app state block in the goal has the current value of each, so for relative requests ("كبره شوية", "خليها أطول") read it from there and send the new absolute value.
+Game mode: action "game_mode" with "on": true/false. While one of his games is in front the app draws nothing of its own (lock overlay, Always-On, capsule, wallpaper frames, its notifications) and puts everything back the moment he leaves. Action "game_app" with "app": the package name and optional "mode": "add" or "remove" changes the game list. PUBG packages: com.tencent.ig, com.pubg.krmobile, com.rekoo.pubgm, com.vng.pubgmobile, com.pubg.imobile, com.tencent.tmgp.pubgmhd.
 Flying letters: action "set_wallpaper_fly" with "on": true/false turns the code scene's flying-letters title effect on or off (letters fly in from all directions when the song changes).
 Wallpaper scenes: action "set_wallpaper_scene" with "scene" set to exactly one of these five strings and nothing else. This is the complete list, there are no other scenes, so never invent a name:
 - "moon" = القمر 🌙: dark night, glowing moon, a silhouette person on a chair who tips over on strong bass and gets back up, twinkling stars. Drawn by the app's music live wallpaper, so that wallpaper must be the active one.
@@ -115,6 +118,7 @@ The user's message may also be a single short command; then one step is enough."
                     goal += "\n\nATTACHED IMAGE" + (if (imgShell != null) " (saved on the phone at $imgShell)" else "") +
                         " — vision analysis:\n" + desc
                 }
+                goal += "\n\n[APP STATE NOW] " + try { Acts.state(ctx.applicationContext) } catch (e: Throwable) { "" }
                 loop(goal)
             }
             catch (e: InterruptedException) { say("⏹ اتوقف") }
@@ -513,7 +517,7 @@ The user's message may also be a single short command; then one step is enough."
                 say("🛑 " + j.optString("message", "مقدرتش"))
                 return
             }
-            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs" && action != "undo" && action != "photo") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
+            if (!AppSettings.ACTIONS.contains(action) && action != "open" && action != "set" && action != "set_wallpaper_motion" && action != "game_mode" && action != "game_app" && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs" && action != "undo" && action != "photo") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
             val result: String
             val desc: String
             if (action == "script") {
@@ -544,6 +548,37 @@ The user's message may also be a single short command; then one step is enough."
                 val on = j.optBoolean("on", true)
                 appCtx?.getSharedPreferences("prefs", Context.MODE_PRIVATE)?.edit()?.putBoolean("wp_fly", on)?.apply()
                 result = "ok: flying letters ${if (on) "ON" else "OFF"}. Lock and unlock the screen to apply."; desc = "set_wallpaper_fly"
+            } else if (action == "open") {
+                result = Acts.open(appCtx ?: return, j.optString("screen", j.optString("text", "")))
+                desc = "open"
+            } else if (action == "set") {
+                val gc = appCtx
+                result = if (gc == null) "fail: مفيش سياق التطبيق"
+                else Acts.set(gc, j.optString("key", "").trim(), j.optString("value", ""))
+                desc = "set"
+            } else if (action == "game_mode") {
+                val on = j.optBoolean("on", true)
+                val gc = appCtx
+                if (gc == null) result = "fail: مفيش سياق التطبيق" else {
+                    GameMode.setEnabled(gc, on)
+                    result = "ok: وضع الألعاب ${if (on) "شغال" else "مقفول"} — ${GameMode.stateLine(gc)}"
+                }
+                desc = "game_mode"
+            } else if (action == "game_app") {
+                val pkg = j.optString("app", "").trim()
+                val remove = j.optString("mode", "add").trim() == "remove"
+                val gc = appCtx
+                if (gc == null) result = "fail: مفيش سياق التطبيق"
+                else if (pkg.isBlank()) result = "fail: محتاج اسم الباكدج (زي com.tencent.ig)"
+                else {
+                    if (remove) GameMode.remove(gc, pkg) else GameMode.add(gc, pkg)
+                    result = "ok: ${if (remove) "اتشالت" else "اتضافت"} $pkg. الألعاب دلوقتي: ${GameMode.list(gc).joinToString(", ")}"
+                }
+                desc = "game_app"
+            } else if (action == "set_wallpaper_motion") {
+                val on = j.optBoolean("on", true)
+                appCtx?.let { Motion.set(it, on) }
+                result = "ok: حركة الخلفية ${if (on) "شغالة" else "مقفولة"}. Lock and unlock the screen to apply."; desc = "set_wallpaper_motion"
             } else if (action == "set_wallpaper_scene") {
                 result = setWallpaperScene(j); desc = "set_wallpaper_scene"
             } else if (action == "reset_wallpaper_style") {

@@ -78,10 +78,10 @@ private fun testProvider(base: String, key: String, model: String): String {
     }
 }
 
-internal fun MainActivity.screenSettings(): View {
+internal fun MainActivity.screenProvider(): View {
     val c = this
     val root = pageRoot()
-    root.addView(topBar("الإعدادات", "مزوّد الخدمة · شاشة القفل · المذاكرة", 3))
+    root.addView(subBar("مزوّد الخدمة", "المزوّد والمفتاح والموديل — أول حاجة محتاجة تضبطها"))
     val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
     val body = body()
     scroll.addView(body)
@@ -287,18 +287,8 @@ internal fun MainActivity.screenSettings(): View {
     card.addView(Ui.txt(c, "التلقائي بيجرّب المزود الأول، ولو وقع بيروح للتاني لوحده.", 11.5f, Ui.FAINT))
     body.addView(card)
 
-    // ------------------------------------------------ the two halves of settings
-    val sec = prefs.getString("settings_sec", "main") ?: "main"
-    body.addView(Ui.seg(c, listOf("الشاشة الرئيسية", "شاشة القفل"), if (sec == "lock") 1 else 0) { i ->
-        prefs.edit().putString("settings_sec", if (i == 1) "lock" else "main").apply()
-        rebuild()
-    }, lpTop(c, 16))
-
-    val mainBox = Ui.col(c)
-    val lockBox = Ui.col(c)
-
-    // ------------------------------------------------ main screen
-    mainBox.addView(Ui.section(c, "المزود الاحتياطي"))
+    // ------------------------------------------------ the backup provider
+    body.addView(Ui.section(c, "المزوّد الاحتياطي"))
     val alt = Ui.card(c, 16)
     val base3 = Ui.field(c, "Base URL (اختياري)", prefs.getString("base3", "") ?: "")
     val model3 = Ui.field(c, "Model", prefs.getString("model3", "") ?: "")
@@ -315,41 +305,7 @@ internal fun MainActivity.screenSettings(): View {
         toast("تم")
         rebuild()
     }, Ui.lpFull(c))
-    mainBox.addView(alt, lpTop(c))
-
-    mainBox.addView(Ui.section(c, "التهيئة"))
-    mainBox.addView(Ui.row(c, "التهيئة والصلاحيات", run {
-        val miss = missingEssentials().size
-        if (miss == 0) "كل الأساسيات موجودة" else "ناقص $miss من الأساسيات"
-    }) { go("setup") }, lpTop(c))
-
-    mainBox.addView(Ui.section(c, "المذاكرة"))
-    mainBox.addView(Ui.row(c, "مدة المذاكرة", "${StudyTimer.duration(this)} دقيقة") { go("study") }, lpTop(c))
-    mainBox.addView(Ui.row(c, "الامتحانات", "${Exams.all(this).size} امتحان") { go("exams") }, lpTop(c))
-
-    mainBox.addView(Ui.section(c, "الإشعارات"))
-    mainBox.addView(Ui.row(c, "عدم الإزعاج", "بيتقري من النظام") { go("notif") }, lpTop(c))
-
-    mainBox.addView(Ui.section(c, "عن التطبيق"))
-    val about = Ui.card(c, 16)
-    about.addView(Ui.keyValue(c, "الإصدار", buildId()))
-    about.addView(Ui.keyValue(c, "Shizuku", shizukuLine()))
-    about.addView(Ui.space(c, 10))
-    about.addView(Ui.ghost(c, "ربط Shizuku") { requestShizuku() }, Ui.lpFull(c))
-    mainBox.addView(about, lpTop(c))
-
-    // ------------------------------------------------ lock screen
-    lockBox.addView(Ui.section(c, "شاشة القفل"))
-    lockBox.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c))
-    lockBox.addView(Ui.row(c, "الخلفية", "المشاهد والستايل") { go("wallpaper") }, lpTop(c))
-    lockBox.addView(Ui.row(c, "الكبسولة", "القفل + Always-On") { go("capsule") }, lpTop(c))
-    lockBox.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
-
-    lockBox.addView(Ui.section(c, "الشاشة والوقت"))
-    lockBox.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
-    lockBox.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
-
-    body.addView(if (sec == "lock") lockBox else mainBox)
+    body.addView(alt, lpTop(c))
     return root
 }
 
@@ -460,5 +416,153 @@ internal fun MainActivity.screenAod(): View {
 
     body.addView(Ui.txt(c, "الصحيان بالنقر المزدوج (فعّله من إعدادات النظام: أدوات الراحة ← الإيماءات والحركة ← إيماءات إيقاف الشاشة) أو زرار الباور. الشاشة السودا مش بتنوّر مع الرسايل، والكبسولة بتتحدث مرة في الدقيقة.",
         11.5f, Ui.FAINT).apply { setPadding(dp(4), dp(14), dp(4), 0) }, Ui.lpFull(c))
+    return root
+}
+
+
+// ------------------------------------------------------------------ settings, one list
+
+/** What the provider row says without opening it. */
+internal fun MainActivity.providerLine(): String {
+    val k = prefs.getString("key2", "") ?: ""
+    val m = prefs.getString("model2", "") ?: ""
+    return when {
+        k.isBlank() -> "ناقص — حط المفتاح والموديل"
+        m.isBlank() -> "المفتاح محفوظ · اختار موديل"
+        else -> m
+    }
+}
+
+/**
+ * One flat list, four sections, every row showing its current value. No tabs inside
+ * settings: the whole point is that he never has to ask where he is or how to get back.
+ */
+internal fun MainActivity.screenSettings(): View {
+    val c = this
+    val root = pageRoot()
+    root.addView(subBar("الإعدادات", "كل حاجة من هنا، والقيمة ظاهرة على السطر"))
+    val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+    val body = body()
+    scroll.addView(body)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    body.addView(Ui.section(c, "الأساسيات"))
+    body.addView(Ui.row(c, "مزوّد الخدمة", providerLine()) { go("provider") }, lpTop(c, 2))
+    body.addView(Ui.row(c, "التهيئة والصلاحيات", run {
+        val miss = missingEssentials().size
+        if (miss == 0) "كل الأساسيات موجودة" else "ناقص $miss من الأساسيات"
+    }) { go("setup") }, lpTop(c))
+
+    body.addView(Ui.section(c, "الشاشة الرئيسية"))
+    body.addView(Ui.row(c, "المذاكرة", "مدة الجلسة ${StudyTimer.duration(this)} دقيقة") { go("study") }, lpTop(c, 2))
+    body.addView(Ui.row(c, "الامتحانات", run {
+        val n = Exams.all(this).size
+        if (n == 0) "مفيش امتحانات" else "$n امتحان"
+    }) { go("exams") }, lpTop(c))
+    body.addView(Ui.row(c, "الإشعارات", "الإشعارات العائمة وعدم الإزعاج") { go("notif") }, lpTop(c))
+    body.addView(Ui.row(c, "Terminal", "أوامر شل على الجهاز") { go("terminal") }, lpTop(c))
+    body.addView(Ui.row(c, "الخلفية", "المشهد: " + (MusicState.mode.ifBlank { "—" })) { go("wallpaper") }, lpTop(c))
+    body.addView(Ui.row(c, "وضع الألعاب", GameMode.stateLine(this)) { go("game") }, lpTop(c))
+
+    body.addView(Ui.section(c, "شاشة القفل"))
+    body.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c, 2))
+    body.addView(Ui.row(c, "الكبسولة", "اللي بيتعرض تحت الساعة") { go("capsule") }, lpTop(c))
+    body.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
+    body.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
+    body.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
+
+    body.addView(Ui.section(c, "عن التطبيق"))
+    val about = Ui.card(c, 16)
+    about.addView(Ui.keyValue(c, "الإصدار", buildId()))
+    about.addView(Ui.keyValue(c, "Shizuku", shizukuLine()))
+    about.addView(Ui.space(c, 10))
+    about.addView(Ui.ghost(c, "ربط Shizuku") { requestShizuku() }, Ui.lpFull(c))
+    body.addView(about, lpTop(c, 2))
+    return root
+}
+
+// ------------------------------------------------------------------ game mode
+
+/** The name Android shows for a package, so the list reads like his phone, not like code. */
+internal fun MainActivity.appLabel(pkg: String): String = try {
+    val pm = packageManager
+    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+} catch (e: Throwable) { pkg }
+
+internal fun MainActivity.screenGame(): View {
+    val c = this
+    val root = pageRoot()
+    root.addView(subBar("وضع الألعاب", "لما لعبة تفتح، كل حاجة تقف لوحدها"))
+    val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+    val body = body()
+    scroll.addView(body)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    val state = Ui.card(c)
+    state.addView(Ui.txt(c, "الحالة", 12.5f, Ui.FAINT))
+    state.addView(Ui.space(c, 8))
+    state.addView(Ui.txt(c, GameMode.stateLine(this), 15f, Ui.TEXT, true))
+    state.addView(Ui.space(c, 6))
+    state.addView(Ui.txt(c, if (GameMode.active)
+        "لعبة في المقدمة دلوقتي: شاشة القفل والكبسولة وAlways-On وحركة الخلفية كلهم واقفين."
+        else "مفيش لعبة في المقدمة. كل حاجة شغالة عادي.", 12.5f, Ui.DIM))
+    body.addView(state)
+
+    body.addView(Ui.switchRow(c, "وضع الألعاب", "يشتغل أول ما لعبة من الليستة تفتح", GameMode.enabled(this)) { on ->
+        GameMode.setEnabled(this, on)
+        toast(if (on) "وضع الألعاب شغال" else "وضع الألعاب مقفول")
+        rebuild()
+    }, lpTop(c, 12))
+
+    if (!GameMode.hasAccess(this)) {
+        body.addView(Ui.row(c, "إذن الاستخدام", "مطلوب عشان نعرف التطبيق اللي في المقدمة") {
+            Thread {
+                var ok = false
+                if (Sh.granted()) {
+                    val r = Sh.exec(listOf("appops", "set", packageName, "GET_USAGE_STATS", "allow"))
+                    ok = r.startsWith("exit=0")
+                }
+                runOnUiThread {
+                    if (!ok) try { startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (e: Exception) {}
+                    rebuild()
+                }
+            }.start()
+        }, lpTop(c))
+    }
+
+    body.addView(Ui.section(c, "الألعاب"))
+    val pkgs = GameMode.list(this)
+    if (pkgs.isEmpty()) body.addView(Ui.stateBox(c, "○", "مفيش ألعاب", "ضيف لعبة من تحت، وأول ما تفتح كل حاجة تقف."))
+    pkgs.forEach { pkg ->
+        body.addView(Ui.row(c, appLabel(pkg), pkg) {
+            AlertDialog.Builder(c).setTitle("تشيل " + appLabel(pkg) + "؟")
+                .setMessage("هتخرج من ليستة الألعاب، ووضع الألعاب مش هيتفعّل عليها.")
+                .setPositiveButton("شيلها") { _, _ -> GameMode.remove(this, pkg); rebuild() }
+                .setNegativeButton("إلغاء", null).show()
+        }, lpTop(c))
+    }
+    body.addView(Ui.row(c, "أضف لعبة", "من التطبيقات المثبتة") {
+        val pm = packageManager
+        val seen = HashSet<String>()
+        val apps = ArrayList<Pair<String, String>>()
+        try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(i, 0).forEach { ri ->
+                val p = ri.activityInfo.packageName
+                if (p != packageName && seen.add(p)) apps.add(appLabel(p) to p)
+            }
+        } catch (e: Throwable) {}
+        apps.sortBy { it.first }
+        if (apps.isEmpty()) toast("مش لاقي تطبيقات")
+        else {
+            val labels = apps.map { it.first }.toTypedArray()
+            AlertDialog.Builder(c).setTitle("ضيف لعبة")
+                .setItems(labels) { _, which ->
+                    GameMode.add(this, apps[which].second)
+                    toast("اتضافت: " + apps[which].first)
+                    rebuild()
+                }.setNegativeButton("إلغاء", null).show()
+        }
+    }, lpTop(c))
     return root
 }

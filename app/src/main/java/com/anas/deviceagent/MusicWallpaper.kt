@@ -170,13 +170,11 @@ class MusicWallpaper : WallpaperService() {
                 val stamp = if (f.exists()) f.lastModified() * 31 + f.length() else 0L
                 if (baseBmp != null && baseW == w && baseH == h && baseStamp == stamp) return
                 if (!f.exists()) { baseBmp = null; baseStamp = 0L; return }
-                val src = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return
-                val sc = Math.max(w.toFloat() / src.width, h.toFloat() / src.height)
-                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                val cv = Canvas(out)
-                val bw = src.width * sc; val bh = src.height * sc
-                loadRect.set((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2)
-                cv.drawBitmap(src, null, loadRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                // sampled on the way in and fitted to the screen: a 12 MP photo used to be
+                // decoded whole (48 MB) next to a 10.4 MB copy of it, and the source stayed
+                // alive. Now it is one RGB_565 bitmap at the drawn size and nothing else.
+                val out = Img.coverFile(f.absolutePath, w, h, opaque = true) ?: return
+                loadRect.set(0f, 0f, w.toFloat(), h.toFloat())
                 baseBmp = out; baseW = w; baseH = h; baseStamp = stamp
             } catch (e: Throwable) { baseBmp = null; baseStamp = 0L }
         }
@@ -293,8 +291,12 @@ class MusicWallpaper : WallpaperService() {
         private var wasPlaying = false; private var idleSince = 0L; private var playSince = 0L
         private var idleBlackSettled = false
 
+        private var idleKey = 0
+
         private fun step() {
             if (!visible || !surfaceAlive) return
+            // Game mode: no frames at all while a game is in front.
+            if (GameMode.active) { h.postDelayed(tick, 3000L); return }
             // Home screen only, as far as the app can own it: no frames while the lock is up.
             if (WpGate.locked(this@MusicWallpaper)) { h.postDelayed(tick, 1200L); return }
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -308,8 +310,17 @@ class MusicWallpaper : WallpaperService() {
                 MusicState.mode = "idle"
                 bass = 0f; mid = 0f; high = 0f; rings.clear()
                 if (scene == "code" && now - lastMeta > 3000) { lastMeta = now; MusicState.refresh(this@MusicWallpaper) }
-                draw(false, false, now)
-                h.postDelayed(tick, if (blackIdle && idleSince > 0L && now - idleSince < 1700L) 33L else if (scene == "code" && !blackIdle && (codeScene.busy || codeScene.flashing(now))) 50L else 1000L)
+                val settle = idleSince > 0L && now - idleSince < Motion.SETTLE_WINDOW
+                val ambient = Motion.on(this@MusicWallpaper) && !blackIdle && scene != "code"
+                val busy = scene == "code" && (codeScene.busy || codeScene.flashing(now))
+                val key = java.util.Objects.hash(MusicState.mode, scene, NotifState.version, now / 60000, settle, ambient, busy)
+                if (key != idleKey) { idleKey = key; draw(false, false, now) }
+                h.postDelayed(tick, when {
+                    settle -> Motion.settleMs(this@MusicWallpaper)
+                    ambient -> Motion.settleMs(this@MusicWallpaper)
+                    busy -> 50L
+                    else -> Motion.pollMs(this@MusicWallpaper)
+                })
                 return
             }
             startViz()
@@ -318,7 +329,7 @@ class MusicWallpaper : WallpaperService() {
             if (viz != null && !vizLive && now - vizStart > 4000) { stopViz(); vizStart = now; vizFailed = false }
             MusicState.mode = if (vizLive) "visualizer" else if (MusicState.art != null) "cover" else "simple"
             draw(true, vizLive, now)
-            h.postDelayed(tick, if (WpExtras.lowBattery(this@MusicWallpaper)) 66L else 33L)
+            h.postDelayed(tick, Motion.musicMs(this@MusicWallpaper))
         }
 
         private fun avg(a: FloatArray, from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += a[i]; return s / (to - from) }

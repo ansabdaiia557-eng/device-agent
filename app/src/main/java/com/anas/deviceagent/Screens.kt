@@ -23,27 +23,6 @@ internal fun MainActivity.pageRoot(): LinearLayout = Ui.col(this).apply {
     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 }
 
-internal fun MainActivity.tabsRow(selected: Int): View {
-    val c = this
-    val row = LinearLayout(c).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), 0, dp(20), dp(6))
-    }
-    row.addView(Ui.seg(c, listOf("الوكيل", "Terminal", "الخلفية", "الإعدادات"), selected) { i -> tab(i) },
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    return row
-}
-
-/** Big title, one quiet line, and for the main screens the tab switcher under it. */
-internal fun MainActivity.topBar(title: String, sub: String?, selectedTab: Int): LinearLayout {
-    val c = this
-    val bar = Ui.col(c)
-    bar.addView(Ui.header(c, title, sub))
-    if (selectedTab >= 0) bar.addView(tabsRow(selectedTab))
-    return bar
-}
-
 /** A pushed screen: back arrow on the right of the title, like the rest of the app. */
 internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     val c = this
@@ -80,19 +59,24 @@ internal fun MainActivity.screenChat(): View {
     val c = this
     val root = pageRoot()
 
-    val top = topBar("الوكيل", "اكتبله عادي، وهو بيفهم ويشرح", 0)
-    val head = LinearLayout(c).apply {
+    // One slim row, and the conversation gets the rest of the screen. The gear in the
+    // corner is the only way into settings, and it is a button, not a bar: there is no
+    // tab strip anywhere in the app now.
+    val top = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), 0, dp(20), dp(6))
+        setPadding(dp(14), dp(8), dp(14), dp(2))
     }
-    statusView = Ui.txt(c, shizukuLine(), 11.5f, Ui.FAINT).apply {
-        setPadding(dp(10), dp(5), dp(10), dp(5))
-        background = Ui.shape(999f, Ui.A_CARD, Ui.A_STROKE_SOFT, 1f, c)
+    val titles = Ui.col(c)
+    titles.addView(Ui.txt(c, "الوكيل", 17f, Ui.TEXT, true))
+    titles.addView(Ui.space(c, 2))
+    statusView = Ui.txt(c, shizukuLine(), 11f, Ui.FAINT).apply {
         isClickable = true
         setOnClickListener { requestShizuku() }
     }
-    head.addView(statusView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    titles.addView(statusView)
+    top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
     val newChat = Ui.txt(c, "＋", 17f, Ui.TEXT).apply {
         gravity = Gravity.CENTER
         Ui.surface(this, c, 999f, Ui.A_CARD, Ui.A_STROKE)
@@ -105,8 +89,16 @@ internal fun MainActivity.screenChat(): View {
         }
         Ui.press(this, 0.92f)
     }
-    head.addView(newChat, LinearLayout.LayoutParams(dp(36), dp(36)))
-    top.addView(head)
+    top.addView(newChat, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(8) })
+
+    val gear = Ui.txt(c, "⚙", 16f, Ui.DIM).apply {
+        gravity = Gravity.CENTER
+        Ui.surface(this, c, 999f, Ui.A_CARD, Ui.A_STROKE_SOFT)
+        isClickable = true
+        setOnClickListener { go("settings") }
+        Ui.press(this, 0.92f)
+    }
+    top.addView(gear, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(8) })
     root.addView(top)
 
     chatBox = Ui.col(c).apply { setPadding(dp(4), dp(6), dp(4), dp(6)) }
@@ -198,7 +190,7 @@ internal fun MainActivity.screenChat(): View {
 internal fun MainActivity.screenTerminal(): View {
     val c = this
     val root = pageRoot()
-    root.addView(topBar("Terminal", "أوامر شل مباشرة على الجهاز، بنفس صلاحية Shizuku", 1))
+    root.addView(subBar("Terminal", "أوامر شل مباشرة على الجهاز، بنفس صلاحية Shizuku"))
 
     val quick = HorizontalScrollView(c).apply {
         isHorizontalScrollBarEnabled = false
@@ -291,7 +283,7 @@ internal fun MainActivity.screenTerminal(): View {
 internal fun MainActivity.screenWallpaper(): View {
     val c = this
     val root = pageRoot()
-    root.addView(topBar("الخلفية", "المشاهد والستايل والصورة الأساسية", 2))
+    root.addView(subBar("الخلفية", "المشاهد والستايل والصورة الأساسية"))
     val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
     val body = body()
     scroll.addView(body)
@@ -403,6 +395,11 @@ internal fun MainActivity.screenWallpaper(): View {
     }, lpTop(c, 10))
 
     body.addView(Ui.section(c, "تفاصيل الخلفية"))
+    body.addView(Ui.switchRow(c, "حركة الخلفية", "مقفولة = الخلفية بتقف على آخر فريم ومفيش فريمات", Motion.on(this)) { on ->
+        Motion.set(this, on)
+        toast(if (on) "الحركة رجعت" else "الحركة اتقفلت")
+        rebuild()
+    }, lpTop(c))
     body.addView(Ui.switchRow(c, "خلفية سودا لما مفيش حاجة شغالة", null, prefs.getBoolean("wp_black_idle", true)) { on ->
         prefs.edit().putBoolean("wp_black_idle", on).apply(); toast("تم، اقفل الشاشة وافتحها")
     }, lpTop(c))

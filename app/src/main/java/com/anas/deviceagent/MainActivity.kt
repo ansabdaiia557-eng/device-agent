@@ -3,6 +3,8 @@ package com.anas.deviceagent
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.WallpaperManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,6 +15,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -80,6 +83,10 @@ class MainActivity : Activity() {
         super.onCreate(b)
         prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
         Chat.load(this)
+        // Game mode: the watcher runs while the screen is on, and the lock service
+        // keeps it alive after this screen is gone.
+        try { GameMode.watch(this) } catch (e: Throwable) {}
+        alive = true
         // first open after installing: the setup screen, and only then
         if (!prefs.getBoolean("setup_done", false)) screenKey = "setup"
         window.statusBarColor = Ui.BG_TOP
@@ -118,12 +125,42 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- navigation
 
+    /** Lets the agent open a screen in a running app instead of starting a second one. */
+    private val openRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val k = i?.getStringExtra("screen") ?: return
+            resultCode = 1
+            if (k != screenKey) { backStack.clear(); screenKey = k; render(true) }
+        }
+    }
+
+    companion object {
+        /** Whether the app's own window is up, so the agent knows if a screen can be shown. */
+        @Volatile var alive = false
+    }
+
+    private fun openFrom(i: Intent?) {
+        val k = i?.getStringExtra("screen") ?: return
+        if (k == screenKey) return
+        backStack.clear()
+        screenKey = k
+        render(false)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFrom(intent)
+    }
+
     private fun viewFor(k: String): View = when (k) {
         "setup" -> screenSetup()
         "chat" -> screenChat()
         "terminal" -> screenTerminal()
         "wallpaper" -> screenWallpaper()
         "settings" -> screenSettings()
+        "provider" -> screenProvider()
+        "game" -> screenGame()
         "study" -> screenStudy()
         "exams" -> screenExams()
         "sleep" -> screenSleep()
@@ -171,14 +208,6 @@ class MainActivity : Activity() {
     internal fun back() {
         if (backStack.isEmpty()) { screenKey = "chat"; render(true); return }
         screenKey = backStack.removeAt(backStack.size - 1)
-        render(true)
-    }
-
-    internal fun tab(i: Int) {
-        val k = when (i) { 1 -> "terminal"; 2 -> "wallpaper"; 3 -> "settings"; else -> "chat" }
-        if (k == screenKey) return
-        backStack.clear()
-        screenKey = k
         render(true)
     }
 
@@ -565,18 +594,26 @@ class MainActivity : Activity() {
             latch.await(90, TimeUnit.SECONDS)
             ok[0]
         }
+        try {
+            if (Build.VERSION.SDK_INT >= 33)
+                registerReceiver(openRx, IntentFilter(Acts.OPEN), Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(openRx, IntentFilter(Acts.OPEN))
+        } catch (e: Throwable) {}
+        alive = true
         refreshAll()
         if (screenKey == "chat") appendChatTail()
     }
 
     override fun onPause() {
         super.onPause()
+        try { unregisterReceiver(openRx) } catch (e: Throwable) {}
         Agent.listener = null
         Agent.confirmer = null
         Chat.save(this)
     }
 
     override fun onDestroy() {
+        alive = false
         super.onDestroy()
         try {
             Shizuku.removeBinderReceivedListener(binderListener)
