@@ -57,7 +57,7 @@ class LockFigureView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val cut = LockAssets.cut ?: return
         c.save(); LockDesign.apply(c, width, height)
-        LockAssets.glow?.let { c.drawBitmap(it, 0f, 0f, gp) }
+        if (LockAssets.photo == null) LockAssets.glow?.let { c.drawBitmap(it, 0f, 0f, gp) }
         c.drawBitmap(cut, 0f, 0f, p)
         c.restore()
     }

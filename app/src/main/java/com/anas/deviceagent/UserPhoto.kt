@@ -47,12 +47,6 @@ object UserPhoto {
     private const val S1 = 320
     private const val S2 = 512
 
-    // the composition the lock screen is built around (design space, 720x1600)
-    private const val PERSON_H = 881f
-    private const val HEAD_TOP = 512f
-    private const val CENTER_X = 356f
-    private const val MAX_ZOOM = 3f
-
     private const val BAD_CUT =
         "error: مقدرتش أقص الشخص من الصورة دي نضيف، فمش هحطها. شاشة القفل زي ما هي · " +
             "جرّب صورة فيها شخص واحد واضح والخلفية فاضية وراه"
@@ -144,7 +138,8 @@ object UserPhoto {
             cutFile(c).outputStream().use { layer.compress(Bitmap.CompressFormat.WEBP, 95, it) }
             if (!exists(c)) return "error: الملف مش موجود بعد الحفظ"
             try {
-                plate(work).outputStream().use { bgFile(c).outputStream().use { o -> it.compress(Bitmap.CompressFormat.WEBP, 88, o) } }
+                val pl = plate(work)
+                bgFile(c).outputStream().use { o -> pl.compress(Bitmap.CompressFormat.WEBP, 90, o) }
             } catch (e: Throwable) { bgFile(c).delete() }
             LockAssets.reset()
             "ok: صورتك بقت صورة القفل، والشخص اتقص على الموبايل · اقفل الشاشة وافتحها"
@@ -154,69 +149,27 @@ object UserPhoto {
     }
 
     /**
-     * The background behind him: the same photo, cropped to cover the frame (no tiling,
-     * no mirroring), heavily blurred, darkened and given a light top scrim so the white
-     * clock and the capsule stay readable. Built once, when he picks the photo, and then
-     * drawn as a single bitmap: nothing is computed while the lock screen is up.
+     * The background: the same photo, sharp, cropped to cover the frame the natural way
+     * (centred, no tiling, no mirroring), dimmed only in this layer so the white clock
+     * and the capsule stay readable. The person layer is cut with the very same mapping,
+     * so he lands exactly where he already is in the background: one sharp picture, with
+     * the clock passing behind him.
      */
     private fun plate(work: Bitmap): Bitmap {
-        val cover = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(cover)
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(out)
         val s = Math.max(W.toFloat() / work.width, H.toFloat() / work.height)
         val dw = work.width * s
         val dh = work.height * s
-        cv.drawBitmap(work, null, RectF((W - dw) / 2f, (H - dh) / 2f, (W + dw) / 2f, (H + dh) / 2f),
-            Paint(Paint.FILTER_BITMAP_FLAG))
-        // heavy blur: shrink, box blur, grow again
-        val tw = Math.max(8, W / 10)
-        val th = Math.max(8, H / 10)
-        val tiny = Bitmap.createScaledBitmap(cover, tw, th, true)
-        val px = IntArray(tw * th)
-        tiny.getPixels(px, 0, tw, 0, 0, tw, th)
-        var a = px
-        var b = IntArray(tw * th)
-        val r = 6
-        repeat(2) {
-            for (y in 0 until th) for (x in 0 until tw) {
-                var sr = 0; var sg = 0; var sb = 0; var n = 0
-                for (k in -r..r) {
-                    val xx = (x + k).coerceIn(0, tw - 1)
-                    val q = a[y * tw + xx]
-                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
-                }
-                b[y * tw + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
-            }
-            val t = a; a = b; b = t
-            for (y in 0 until th) for (x in 0 until tw) {
-                var sr = 0; var sg = 0; var sb = 0; var n = 0
-                for (k in -r..r) {
-                    val yy = (y + k).coerceIn(0, th - 1)
-                    val q = a[yy * tw + x]
-                    sr += (q shr 16) and 255; sg += (q shr 8) and 255; sb += q and 255; n++
-                }
-                b[y * tw + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
-            }
-            val t2 = a; a = b; b = t2
-        }
-        val soft = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-        soft.setPixels(a, 0, tw, 0, 0, tw, th)
-        val big = Bitmap.createScaledBitmap(soft, W, H, true)
-        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
-        val oc = Canvas(out)
         val p = Paint(Paint.FILTER_BITMAP_FLAG)
-        // darken and cool it: multiply by about half
-        p.colorFilter = PorterDuffColorFilter(Color.rgb(104, 108, 116), PorterDuff.Mode.MULTIPLY)
-        oc.drawBitmap(big, 0f, 0f, p)
-        p.colorFilter = null
-        // a light scrim that fades down the top third, for the clock and the date
+        cv.drawBitmap(work, null, RectF((W - dw) / 2f, (H - dh) / 2f, (W + dw) / 2f, (H + dh) / 2f), p)
+        // darken this layer only, never what is drawn above it
+        p.colorFilter = PorterDuffColorFilter(Color.rgb(150, 154, 162), PorterDuff.Mode.MULTIPLY)
         p.shader = LinearGradient(0f, 0f, 0f, H * 0.62f,
-            Color.argb(140, 0, 0, 0), Color.argb(0, 0, 0, 0), Shader.TileMode.CLAMP)
-        oc.drawRect(0f, 0f, W.toFloat(), H * 0.62f, p)
+            Color.argb(120, 0, 0, 0), Color.argb(0, 0, 0, 0), Shader.TileMode.CLAMP)
+        cv.drawRect(0f, 0f, W.toFloat(), H.toFloat(), p)
+        p.colorFilter = null
         p.shader = null
-        if (tiny !== cover) tiny.recycle()
-        if (soft !== big) soft.recycle()
-        if (big !== out) big.recycle()
-        if (cover !== out) cover.recycle()
         return out
     }
 
@@ -428,12 +381,6 @@ object UserPhoto {
         if (bh / bw < 1.1f || bh / bw > 9f) return "error: " + REJECT_WHOLE
         val solidity = kept / (bw * bh)
         if (solidity > 0.92f) return "error: " + REJECT_WHOLE
-        // cut off by the frame: he would show up headless or with no feet
-        var topRow = 0; var botRow = 0
-        for (x in 0 until W) { if (solid[x]) topRow++; if (solid[(H - 1) * W + x]) botRow++ }
-        if (topRow > W * 0.02f || botRow > W * 0.02f)
-            return "error: الشخص طالع بره الكادر (مقطوع من فوق أو من تحت) فمش هحطه. " +
-                "شاشة القفل زي ما هي · جرّب صورة فيها الشخص كامل"
         // more than one big piece means several things were cut, not one person
         val label = IntArray(W * H)
         val stack = IntArray(W * H)
@@ -474,32 +421,27 @@ object UserPhoto {
     }
 
     /**
-     * Builds the person layer: his own pixels at the designed size and place, the mask as
-     * alpha, everything else fully transparent. No background, nothing repeated.
+     * Builds the person layer with exactly the mapping the background uses (cover, centred),
+     * so the sharp person sits precisely over himself in the background.
      */
     private fun fit(work: Bitmap, mask: FloatArray, mx0: Int, my0: Int, mx1: Int, my1: Int): Bitmap {
         val ww = work.width
         val wh = work.height
-        val sx = ww.toFloat() / S2
-        val sy = wh.toFloat() / S2
-        val personH = (my1 - my0 + 1) * sy
-        var k = PERSON_H / personH
-        if (k > MAX_ZOOM) k = MAX_ZOOM
-        val cx = ((mx0 + mx1) / 2f + 0.5f) * sx
-        val top = my0 * sy
-        val dx = CENTER_X - k * cx
-        val dy = HEAD_TOP - k * top
+        val s = Math.max(W.toFloat() / ww, H.toFloat() / wh)
+        val dx = (W - ww * s) / 2f
+        val dy = (H - wh * s) / 2f
         val src = IntArray(ww * wh)
         work.getPixels(src, 0, ww, 0, 0, ww, wh)
         val out = IntArray(W * H)
+        val mxs = S2.toFloat() / ww
+        val mys = S2.toFloat() / wh
         for (y in 0 until H) {
-            val wy = (y - dy) / k
-            val myf = wy / sy
+            val wy = (y - dy) / s
             for (x in 0 until W) {
-                val wx = (x - dx) / k
+                val wx = (x - dx) / s
                 val i = y * W + x
                 if (wx < 0f || wy < 0f || wx >= ww || wy >= wh) { out[i] = 0; continue }
-                val a = (sampleMask(mask, wx / sx, myf) * 255f).toInt().coerceIn(0, 255)
+                val a = (sampleMask(mask, wx * mxs, wy * mys) * 255f).toInt().coerceIn(0, 255)
                 if (a < 6) { out[i] = 0; continue }
                 val rgb = src[wy.toInt() * ww + wx.toInt()]
                 out[i] = (a shl 24) or (rgb and 0x00FFFFFF)
