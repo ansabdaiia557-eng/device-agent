@@ -33,7 +33,7 @@ object Agent {
     }
 
     private const val SYSTEM = """You control an Android phone for the user. Reply with ONE JSON object only:
-{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
+{"thought": "short", "action": "shell|script|set_wallpaper|wallpaper_base|set_wallpaper_style|reset_wallpaper_style|set_wallpaper_scene|set_wallpaper_fly|set_wallpaper_idle_black|set_wallpaper_skip|set_wallpaper_lock_notifs|now_playing|list_apps|study|exam|sleep|aod|notifications|get_state|photo|undo|done|fail", "filter": "", "path": "", "scene": "moon|code|image|ring|liquid", "on": true, "which": "home|lock|both", "dim": 0.0, "blur": 0.0, "tint": "#rrggbb", "caption": "", "command": "...", "commands": ["cmd1","cmd2"], "message": "..."}
 PREFER "shell": it runs invisibly in the background as the Android shell user (screen does not move). Put one command in "command" (no pipes, no redirects, no && or ;). Examples:
 - airplane mode: cmd connectivity airplane-mode enable|disable
 - Wi-Fi: svc wifi enable|disable   (if that fails: cmd wifi set-wifi-enabled enabled|disabled)
@@ -77,6 +77,7 @@ App settings: the app itself can be changed, no shell needed. These write the sa
 - action "aod" with any of "on", "manual", "pocket", "dark_fallback", "deepsleep", "pulse", "charge_anim" (true|false), "deepsleep_min" (1-60), "from_hour" (0-23), "to_hour" (0-23).
 - action "notifications" with "op": "cancel|restore|dnd_on|dnd_off|state". cancel/restore are the system floating (heads-up) notifications.
 - action "get_state" reads all of the above at once. Use it when the user asks what a setting is now, or before changing something you are unsure about.
+- action "photo" with "op": "state|pick|clear" for the person photo on the lock screen. "pick" opens his gallery so he can choose the photo; you cannot see the gallery, so never ask him for a file path, just open it. The app cuts the person out on the phone. "clear" puts the original photo back. "state" says which photo is in use. The photo stays only on his phone.
 - action "undo" with nothing else. It puts back every change this task made, not just the last one, and tells the user what it restored. Use it when the user says تراجع or رجّع اللي عملته or الغِ كل ده. Do not answer that nothing happened: if the user asks to undo, call undo.
 Every value is free-form inside those bounds, not limited to the presets the settings screen offers. Never say a change happened without an ok result from the action.
 Music: action "now_playing" returns the current track info (title/artist/state/app). Use it when the user mentions the current song.
@@ -411,7 +412,7 @@ The user's message may also be a single short command; then one step is enough."
                 say("🛑 " + j.optString("message", "مقدرتش"))
                 return
             }
-            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs" && action != "undo") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
+            if (!AppSettings.ACTIONS.contains(action) && action != "shell" && action != "script" && action != "set_wallpaper" && action != "now_playing" && action != "list_apps" && action != "wallpaper_base" && action != "set_wallpaper_style" && action != "reset_wallpaper_style" && action != "set_wallpaper_scene" && action != "set_wallpaper_fly" && action != "set_wallpaper_idle_black" && action != "set_wallpaper_skip" && action != "set_wallpaper_lock_notifs" && action != "undo" && action != "photo") { history.add("$step. $action → not a known action. Use one of the actions listed in the system prompt"); say("🚫 مش قادر أعمل ده من غير الشاشة"); continue }
             val result: String
             val desc: String
             if (action == "script") {
@@ -450,6 +451,30 @@ The user's message may also be a single short command; then one step is enough."
                 result = listApps(j.optString("filter")); desc = "list_apps"
             } else if (action == "now_playing") {
                 result = nowPlaying(); desc = "now_playing"
+            } else if (action == "photo") {
+                val ctx = appCtx
+                val op = j.optString("op", "state").trim().lowercase()
+                desc = "photo $op"
+                if (ctx == null) result = "error: no context"
+                else when (op) {
+                    "state" -> result = "ok: صورة القفل: " + UserPhoto.state(ctx)
+                    "clear" -> {
+                        result = UserPhoto.clear(ctx)
+                        onSettingsChanged?.invoke(result.removePrefix("ok: "), 0)
+                    }
+                    "pick" -> {
+                        val opened = try {
+                            ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java)
+                                .putExtra("pick_photo", true)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            true
+                        } catch (e: Throwable) { false }
+                        result = if (opened) "ok: فتحت الجاليري، اختار الصورة وهو هيقص الشخص ويحطها" +
+                            " (لازم تختار من الجاليري اللي فتح دلوقتي)"
+                        else "error: مقدرتش أفتح الجاليري، افتح التطبيق واختار صورة من تبويب الخلفية"
+                    }
+                    else -> result = "error: op must be state, pick or clear"
+                }
             } else if (action == "undo") {
                 val ctx = appCtx
                 val msg = if (ctx == null) "مفيش حاجة أترجع" else undoLast(ctx)

@@ -1,6 +1,10 @@
 package com.anas.deviceagent
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -292,6 +296,31 @@ class MainActivity : Activity() {
             addView(lockStatus)
             addView(Button(this@MainActivity).apply { text = "تحديث الحالة"; setOnClickListener { lockStatus.text = LockSetup.status(this@MainActivity) } })
             addView(lockCb)
+            val photoStatus = TextView(this@MainActivity).apply {
+                textSize = 13f
+                text = "صورة القفل: " + UserPhoto.state(this@MainActivity)
+            }
+            photoStatusView = photoStatus
+            val photoPrev = ImageView(this@MainActivity).apply {
+                visibility = View.GONE
+                adjustViewBounds = true
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            photoPreview = photoPrev
+            addView(photoStatus)
+            addView(Button(this@MainActivity).apply {
+                text = "اختار صورة للقفل (بتقص الشخص على الموبايل)"
+                setOnClickListener { pickPhoto() }
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "امسح صورتك وارجع للأصلية"
+                setOnClickListener {
+                    Toast.makeText(this@MainActivity, UserPhoto.clear(this@MainActivity).removePrefix("ok: "), Toast.LENGTH_LONG).show()
+                    photoStatus.text = "صورة القفل: " + UserPhoto.state(this@MainActivity)
+                    refreshPhotoPreview()
+                }
+            })
+            addView(photoPrev)
             addView(TextView(this@MainActivity).apply { text = "الشاشة الدائمة (Always-On)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة مفعّلة"; isChecked = prefs.getBoolean("aod_on", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_on", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
             addView(android.widget.CheckBox(this@MainActivity).apply { text = "الشاشة الدائمة اليدوية"; isChecked = prefs.getBoolean("aod_manual", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("aod_manual", on).apply(); Toast.makeText(this@MainActivity, "تم، اقفل الشاشة وافتحها", Toast.LENGTH_SHORT).show() } })
@@ -545,6 +574,10 @@ class MainActivity : Activity() {
         root.addView(termPanel, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(wpScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        refreshPhotoPreview()
+        if (intent?.getBooleanExtra("pick_photo", false) == true) {
+            window.decorView.post { pickPhoto() }
+        }
         Agent.onSettingsChanged = { label, count ->
             runOnUiThread {
                 resText.text = if (count > 1) "$label\n(المهمة دي عملت $count تغيير — التراجع بيرجّعهم كلهم)" else label
@@ -566,6 +599,21 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         val uri = data?.data
+        if (req == 22) {
+            if (res != RESULT_OK || uri == null) return
+            Toast.makeText(this, "بجهّز الصورة وأقص الشخص…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val r = UserPhoto.set(this, uri)
+                runOnUiThread {
+                    resText.text = r.removePrefix("ok: ").removePrefix("error: ")
+                    resCard.visibility = View.VISIBLE
+                    undoBtn.visibility = View.GONE
+                    photoStatusView?.text = "صورة القفل: " + UserPhoto.state(this)
+                    refreshPhotoPreview()
+                }
+            }.start()
+            return
+        }
         if (req != 21 || res != RESULT_OK || uri == null) return
         Thread {
             try {
@@ -641,6 +689,37 @@ class MainActivity : Activity() {
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    /** Opens the gallery for the lock screen photo. The agent cannot see the gallery, so it asks for this. */
+    private fun pickPhoto() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE), 22)
+        } catch (e: Throwable) {
+            Toast.makeText(this, "مقدرتش أفتح الجاليري", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Small preview of the result: his photo with the cut person over it, the same layering the lock uses. */
+    private fun refreshPhotoPreview() {
+        val iv = photoPreview ?: return
+        if (!UserPhoto.exists(this)) { iv.visibility = View.GONE; iv.setImageDrawable(null); return }
+        Thread {
+            val p = UserPhoto.photo(this)
+            val c = UserPhoto.cut(this)
+            if (p == null || c == null) return@Thread
+            val w = 200; val h = 444
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(out)
+            val r = Rect(0, 0, w, h)
+            cv.drawBitmap(p, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+            cv.drawBitmap(c, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+            runOnUiThread {
+                iv.setImageBitmap(out)
+                iv.visibility = View.VISIBLE
+            }
+        }.start()
+    }
+
     private fun pickLive(c: Class<*>) {
         Toast.makeText(this, "في شاشة التفعيل اختار «الشاشة الرئيسية» بس، مش «الرئيسية والقفل»", Toast.LENGTH_LONG).show()
         try {
@@ -652,6 +731,8 @@ class MainActivity : Activity() {
     }
 
     private var examBoxView: LinearLayout? = null
+    private var photoStatusView: TextView? = null
+    private var photoPreview: ImageView? = null
 
     /** Rebuilds the exam rows from the same store the agent writes and the capsule reads. */
     private fun refreshExamRows() {
