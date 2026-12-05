@@ -44,10 +44,15 @@ jobs:
           echo "--- alignment after signing"
           "$BT/zipalign" -c -v 4 DeviceAgent.apk | tail -2
           echo "--- signature"
-          "$BT/apksigner" verify --verbose --print-certs DeviceAgent.apk | tee /tmp/verify.txt
+          # --min-sdk-version 21 makes the verifier actually check the JAR signature too;
+          # without it apksigner skips v1 because the manifest's minSdk is 26 and reports
+          # "false" even when the JAR signature is present and valid
+          "$BT/apksigner" verify --min-sdk-version 21 --verbose --print-certs DeviceAgent.apk | tee /tmp/verify.txt
           grep -q "Verified using v1 scheme (JAR signing): true" /tmp/verify.txt
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/verify.txt
+          # and once more under the default policy, which is what a phone actually applies
+          "$BT/apksigner" verify DeviceAgent.apk
           unzip -t DeviceAgent.apk > /dev/null
           sha256sum DeviceAgent.apk | tee DeviceAgent.apk.sha256
           echo "--- v1, v2 and v3 all true; this is the file that ships ---"
