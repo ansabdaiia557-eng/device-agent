@@ -7,8 +7,8 @@ import java.util.Calendar
 /**
  * The app's own settings, writable by the agent with free-form values instead of
  * the presets the screens offer. Everything here writes the same prefs those
- * screens write, so the capsule, the Always-On screen and the settings panel all
- * see the change without any extra plumbing. No alarm, no service, no polling.
+ * screens write, and every action reads its value back before it reports success,
+ * so a card in the conversation never claims something that did not land.
  */
 object AppSettings {
 
@@ -56,7 +56,8 @@ object AppSettings {
         "sleep" -> sleep(c, j)
         "aod" -> aod(c, j)
         "notifications" -> notifications(c, j)
-        else -> state(c)
+        "get_state" -> state(c)
+        else -> "error: action غير معروف"
     }
 
     // --------------------------------------------------------------- study
@@ -69,29 +70,43 @@ object AppSettings {
             "set" -> {
                 val m = if (minutes > 0) minutes else StudyTimer.duration(c)
                 StudyTimer.setDuration(c, m)
-                "ok: مدة المذاكرة بقت $m دقيقة"
+                val back = StudyTimer.duration(c)
+                if (back != m) "error: المدة مكتبتش، لسه $back" else "ok: مدة المذاكرة بقت $back دقيقة"
             }
             "start" -> {
                 val m = if (minutes > 0) minutes else StudyTimer.duration(c)
                 if (m !in 1..240) return "error: minutes must be 1..240"
                 StudyTimer.start(c, m)
-                "ok: بدأت جلسة مذاكرة $m دقيقة"
+                val s = StudyTimer.session(c)
+                if (s == null || !s.running || s.minutes != m) "error: الجلسة مبدأتش"
+                else "ok: بدأت جلسة مذاكرة ${s.minutes} دقيقة"
             }
             "pause" -> {
                 val s = StudyTimer.session(c)
                 if (s == null || !s.running) "error: مفيش جلسة شغالة"
                 else {
                     StudyTimer.pause(c)
-                    "ok: الجلسة اتوقفت مؤقتًا وباقي ${StudyTimer.session(c)?.clock() ?: "?"}"
+                    val now = StudyTimer.session(c)
+                    if (now == null || !now.paused) "error: الجلسة م اتوقفتش"
+                    else "ok: الجلسة اتوقفت مؤقتًا وباقي ${now.clock()}"
                 }
             }
             "resume" -> {
                 val s = StudyTimer.session(c)
                 if (s == null || !s.paused) "error: مفيش جلسة موقوفة"
-                else { StudyTimer.resume(c); "ok: الجلسة رجعت تكمل" }
+                else {
+                    StudyTimer.resume(c)
+                    val now = StudyTimer.session(c)
+                    if (now == null || !now.running) "error: الجلسة م رجعتش"
+                    else "ok: الجلسة رجعت تكمل، باقي ${now.clock()}"
+                }
             }
-            "clear" -> { StudyTimer.cancel(c); "ok: اتشالت جلسة المذاكرة" }
-            else -> "ok: " + studyLine(c)
+            "clear" -> {
+                StudyTimer.cancel(c)
+                if (StudyTimer.session(c) != null) "error: الجلسة لسه موجودة" else "ok: اتشالت جلسة المذاكرة"
+            }
+            "state" -> "ok: " + studyLine(c)
+            else -> "error: op must be set, start, pause, resume, clear or state"
         }
     }
 
@@ -111,29 +126,45 @@ object AppSettings {
     private fun exam(c: Context, j: JSONObject): String {
         val op = j.optString("op", "list").trim().lowercase()
         return when (op) {
-            "add" -> {
-                val name = j.optString("name").trim().ifBlank { "امتحان" }
-                val d = parseDate(j.optString("date")) ?: return "error: date must be YYYY-MM-DD"
-                Exams.add(c, name, d[0], d[1], d[2])
-                "ok: اتضاف امتحان $name يوم ${d[2]}/${d[1]}/${d[0]}"
-            }
-            "delete" -> {
-                val list = Exams.all(c)
-                if (list.isEmpty()) return "error: مفيش امتحانات مضافة"
-                val idx = j.optInt("index", 0)
-                val byName = j.optString("name").trim()
-                val i = when {
-                    idx in 1..list.size -> idx - 1
-                    byName.isNotEmpty() -> list.indexOfFirst { it.name.contains(byName) }
-                    else -> -1
-                }
-                if (i < 0 || i >= list.size) return "error: مش لاقي الامتحان ده، استخدم index من 1 لـ ${list.size}"
-                val e = list[i]
-                Exams.remove(c, i)
-                "ok: اتشال امتحان ${e.name} (${e.day}/${e.month}/${e.year})"
-            }
-            else -> "ok: " + listExams(c)
+            "add" -> addExam(c, j)
+            "delete" -> deleteExam(c, j)
+            "list" -> "ok: " + listExams(c)
+            else -> "error: op must be add, delete or list"
         }
+    }
+
+    /** Writes through Exams, then reads the entry back from the same store the list and the capsule read. */
+    private fun addExam(c: Context, j: JSONObject): String {
+        val name = j.optString("name").trim().ifBlank { "امتحان" }
+        val raw = j.optString("date").trim()
+        val d = parseDate(raw) ?: return "error: مش فاهم التاريخ \"$raw\"، ابعته زي 2027-01-06 أو 6 يناير أو 6/1"
+        Exams.add(c, name, d[0], d[1], d[2])
+        val all = Exams.all(c)
+        val back = all.firstOrNull { it.name == name && it.year == d[0] && it.month == d[1] && it.day == d[2] }
+            ?: return "error: الكتبة مكتبتش، الامتحان مش موجود في الليستة بعد الإضافة"
+        val past = pastDate(back.year, back.month, back.day)
+        return "ok: اتضاف امتحان ${back.name} ${back.day}/${back.month}/${back.year} · عندك ${all.size} امتحان" +
+            (if (past) " · التاريخ فات، مش هيظهر في الكبسولة" else "")
+    }
+
+    private fun deleteExam(c: Context, j: JSONObject): String {
+        val list = Exams.all(c)
+        if (list.isEmpty()) return "error: مفيش امتحانات مضافة"
+        val idx = j.optInt("index", 0)
+        val byName = j.optString("name").trim()
+        val i = when {
+            idx in 1..list.size -> idx - 1
+            byName.isNotEmpty() -> list.indexOfFirst { it.name.contains(byName) }
+            else -> -1
+        }
+        if (i < 0 || i >= list.size) return "error: مش لاقي الامتحان ده، استخدم index من 1 لـ ${list.size}"
+        val e = list[i]
+        Exams.remove(c, i)
+        val after = Exams.all(c)
+        if (after.any { it.name == e.name && it.year == e.year && it.month == e.month && it.day == e.day }) {
+            return "error: الحذف متمش"
+        }
+        return "ok: اتشال امتحان ${e.name} (${e.day}/${e.month}/${e.year}) · فاضل ${after.size}"
     }
 
     private fun listExams(c: Context): String {
@@ -148,40 +179,47 @@ object AppSettings {
     // ---------------------------------------------------------------- sleep
 
     private fun sleep(c: Context, j: JSONObject): String {
-        val e = pr(c).edit()
+        val p = pr(c)
+        val e = p.edit()
         val m = ArrayList<String>()
+        val from = j.optString("from").trim()
+        val to = j.optString("to").trim()
+        val fv = if (from.isEmpty()) -1 else (parseTime(from) ?: return "error: from must be HH:MM (24h)")
+        val tv = if (to.isEmpty()) -1 else (parseTime(to) ?: return "error: to must be HH:MM (24h)")
         if (j.has("on")) {
             val on = j.optBoolean("on")
             e.putBoolean("sleep_on", on)
             m.add(if (on) "وضع النوم اتفتح" else "وضع النوم اتقفل")
         }
-        val from = j.optString("from").trim()
-        if (from.isNotEmpty()) {
-            val v = parseTime(from) ?: return "error: from must be HH:MM (24h)"
-            e.putInt("sleep_from", v); m.add("من ${fmt(v)}")
-        }
-        val to = j.optString("to").trim()
-        if (to.isNotEmpty()) {
-            val v = parseTime(to) ?: return "error: to must be HH:MM (24h)"
-            e.putInt("sleep_to", v); m.add("لـ ${fmt(v)}")
-        }
+        if (fv >= 0) { e.putInt("sleep_from", fv); m.add("من ${fmt(fv)}") }
+        if (tv >= 0) { e.putInt("sleep_to", tv); m.add("لـ ${fmt(tv)}") }
         if (m.isEmpty()) return "error: مفيش أي قيمة في الأمر. استخدم on و from و to"
         e.apply()
+        // read back
+        if (j.has("on") && p.getBoolean("sleep_on", false) != j.optBoolean("on")) return "error: وضع النوم مكتبش"
+        if (fv >= 0 && p.getInt("sleep_from", -1) != fv) return "error: وقت البداية مكتبش"
+        if (tv >= 0 && p.getInt("sleep_to", -1) != tv) return "error: وقت النهاية مكتبش"
         return "ok: " + m.joinToString(" · ") + " · اقفل الشاشة وافتحها عشان تظهر"
     }
 
     // ------------------------------------------------------------ always-on
 
     private fun aod(c: Context, j: JSONObject): String {
-        val e = pr(c).edit()
+        val p = pr(c)
+        val e = p.edit()
         val m = ArrayList<String>()
-        if (j.has("on")) { val on = j.optBoolean("on"); e.putBoolean("aod_on", on); m.add("Always-On ${if (on) "اتفتحت" else "اتقفلت"}") }
-        if (j.has("manual")) { val on = j.optBoolean("manual"); e.putBoolean("aod_manual", on); m.add("الوضع اليدوي ${if (on) "اتفتح" else "اتقفل"}") }
-        if (j.has("pocket")) { val on = j.optBoolean("pocket"); e.putBoolean("aod_pocket", on); m.add("إطفاء في الجيب ${if (on) "اتفتح" else "اتقفل"}") }
-        if (j.has("dark_fallback")) { val on = j.optBoolean("dark_fallback"); e.putBoolean("aod_dark_fallback", on); m.add("اعتبار الظلمة جيب ${if (on) "اتفتح" else "اتقفل"}") }
-        if (j.has("deepsleep")) { val on = j.optBoolean("deepsleep"); e.putBoolean("aod_deepsleep", on); m.add("النوم العميق ${if (on) "اتفتح" else "اتقفل"}") }
-        if (j.has("pulse")) { val on = j.optBoolean("pulse"); e.putBoolean("aod_pulse", on); m.add("التنبيه الأخضر ${if (on) "اتفتح" else "اتقفل"}") }
-        if (j.has("charge_anim")) { val on = j.optBoolean("charge_anim"); e.putBoolean("charge_anim", on); m.add("أنميشن الشحن ${if (on) "اتفتح" else "اتقفل"}") }
+        val bools = listOf(
+            "on" to "Always-On", "manual" to "الوضع اليدوي", "pocket" to "إطفاء في الجيب",
+            "dark_fallback" to "اعتبار الظلمة جيب", "deepsleep" to "النوم العميق",
+            "pulse" to "التنبيه الأخضر", "charge_anim" to "أنميشن الشحن"
+        )
+        val keys = listOf("aod_on", "aod_manual", "aod_pocket", "aod_dark_fallback", "aod_deepsleep", "aod_pulse", "charge_anim")
+        for ((i, pair) in bools.withIndex()) {
+            if (!j.has(pair.first)) continue
+            val on = j.optBoolean(pair.first)
+            e.putBoolean(keys[i], on)
+            m.add(pair.second + (if (on) " اتفتح" else " اتقفل"))
+        }
         if (j.has("deepsleep_min")) {
             val v = j.optInt("deepsleep_min", 5)
             if (v !in 1..60) return "error: deepsleep_min must be 1..60"
@@ -190,15 +228,23 @@ object AppSettings {
         if (j.has("from_hour")) {
             val v = j.optInt("from_hour", 7)
             if (v !in 0..23) return "error: from_hour must be 0..23"
-            e.putInt("aod_start", v); m.add("Always-On تبدأ ${v}:00")
+            e.putInt("aod_start", v); m.add("Always-On تبدأ $v:00")
         }
         if (j.has("to_hour")) {
             val v = j.optInt("to_hour", 0)
             if (v !in 0..23) return "error: to_hour must be 0..23"
-            e.putInt("aod_end", v); m.add("وتنتهي ${v}:00")
+            e.putInt("aod_end", v); m.add("وتنتهي $v:00")
         }
         if (m.isEmpty()) return "error: مفيش أي إعداد في الأمر. استخدم on/manual/pocket/dark_fallback/deepsleep/deepsleep_min/pulse/charge_anim/from_hour/to_hour"
         e.apply()
+        for ((i, pair) in bools.withIndex()) {
+            if (j.has(pair.first) && p.getBoolean(keys[i], !j.optBoolean(pair.first)) != j.optBoolean(pair.first)) {
+                return "error: ${pair.second} مكتبش"
+            }
+        }
+        if (j.has("deepsleep_min") && p.getInt("aod_deepsleep_min", -1) != j.optInt("deepsleep_min", 5)) return "error: مدة النوم العميق مكتبتش"
+        if (j.has("from_hour") && p.getInt("aod_start", -1) != j.optInt("from_hour", 7)) return "error: ساعة البداية مكتبتش"
+        if (j.has("to_hour") && p.getInt("aod_end", -1) != j.optInt("to_hour", 0)) return "error: ساعة النهاية مكتبتش"
         return "ok: " + m.joinToString(" · ")
     }
 
@@ -217,13 +263,22 @@ object AppSettings {
         }
         val r = Sh.exec(cmd, 8, 200)
         if (!r.startsWith("exit=0")) return "error: $r"
-        val what = when (op) {
-            "cancel" -> "الإشعارات العائمة اتقفلت"
-            "restore" -> "الإشعارات العائمة رجعت"
-            "dnd_on" -> "عدم الإزعاج اتفتح"
-            else -> "عدم الإزعاج اتقفل"
+        // read the system value back instead of trusting the command
+        return when (op) {
+            "cancel", "restore" -> {
+                val want = if (op == "cancel") "0" else "1"
+                val got = readSetting(c, "heads_up_notifications_enabled")
+                if (got != want) "error: الأمر اتنفذ بس القيمة لسه $got"
+                else if (op == "cancel") "ok: الإشعارات العائمة اتقفلت" else "ok: الإشعارات العائمة رجعت"
+            }
+            else -> {
+                val zen = readSetting(c, "zen_mode")
+                val on = op == "dnd_on"
+                if (on && zen == "0") "error: عدم الإزعاج لسه مقفول"
+                else if (!on && zen != "0") "error: عدم الإزعاج لسه مفتوح ($zen)"
+                else if (on) "ok: عدم الإزعاج اتفتح" else "ok: عدم الإزعاج اتقفل"
+            }
         }
-        return "ok: $what"
     }
 
     private fun notifLine(c: Context): String {
@@ -289,18 +344,73 @@ object AppSettings {
 
     fun fmt(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
 
+    private val MONTHS = mapOf(
+        "يناير" to 1, "فبراير" to 2, "مارس" to 3, "أبريل" to 4, "ابريل" to 4,
+        "مايو" to 5, "يونيو" to 6, "يوليو" to 7, "أغسطس" to 8, "اغسطس" to 8,
+        "سبتمبر" to 9, "أكتوبر" to 10, "اكتوبر" to 10, "نوفمبر" to 11, "ديسمبر" to 12,
+        "january" to 1, "february" to 2, "march" to 3, "april" to 4, "may" to 5, "june" to 6,
+        "july" to 7, "august" to 8, "september" to 9, "october" to 10, "november" to 11, "december" to 12,
+        "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "jun" to 6, "jul" to 7,
+        "aug" to 8, "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12
+    )
+
+    /**
+     * Understands what he would actually type: 2027-01-06, 6/1, 6-1-2027, "6 يناير",
+     * "6 يناير 2027". A missing year means the next time that day comes round.
+     */
     fun parseDate(s: String): IntArray? {
-        val t = ascii(s.trim()).replace("/", "-").replace(".", "-")
-        val p = t.split("-")
-        if (p.size != 3) return null
-        val y = p[0].toIntOrNull() ?: return null
-        val mo = p[1].toIntOrNull() ?: return null
-        val d = p[2].toIntOrNull() ?: return null
+        val t = ascii(s.trim()).replace("،", " ").replace("–", "-")
+        if (t.isEmpty()) return null
+        val lower = t.lowercase()
+        val nums = Regex("\\d+").findAll(t).mapNotNull { it.value.toIntOrNull() }.toList()
+        val monthWord = MONTHS.entries.firstOrNull { lower.contains(it.key) }?.value
+        if (monthWord != null) {
+            val day = nums.firstOrNull() ?: return null
+            val year = when {
+                nums.size >= 2 && nums[1] >= 1000 -> nums[1]
+                nums.size >= 2 && nums[1] < 100 -> 2000 + nums[1]
+                else -> nextYearFor(monthWord, day)
+            }
+            return build(year, monthWord, day)
+        }
+        return when (nums.size) {
+            3 -> if (nums[0] >= 1000) build(nums[0], nums[1], nums[2])
+            else build(if (nums[2] < 100) 2000 + nums[2] else nums[2], nums[1], nums[0])
+            2 -> build(nextYearFor(nums[1], nums[0]), nums[1], nums[0])
+            else -> null
+        }
+    }
+
+    private fun build(y: Int, mo: Int, d: Int): IntArray? {
         if (y !in 2024..2100 || mo !in 1..12 || d !in 1..31) return null
         val cal = Calendar.getInstance()
         cal.clear()
-        cal.set(y, mo - 1, d)
+        cal.set(y, mo - 1, d, 0, 0, 0)
         if (cal.get(Calendar.MONTH) != mo - 1 || cal.get(Calendar.DAY_OF_MONTH) != d) return null
         return intArrayOf(y, mo, d)
+    }
+
+    private fun todayMidnight(): Long {
+        val c = Calendar.getInstance()
+        c.set(Calendar.HOUR_OF_DAY, 0)
+        c.set(Calendar.MINUTE, 0)
+        c.set(Calendar.SECOND, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        return c.timeInMillis
+    }
+
+    private fun nextYearFor(month: Int, day: Int): Int {
+        val y = Calendar.getInstance().get(Calendar.YEAR)
+        val cand = Calendar.getInstance()
+        cand.clear()
+        cand.set(y, month - 1, day, 0, 0, 0)
+        return if (cand.timeInMillis < todayMidnight()) y + 1 else y
+    }
+
+    private fun pastDate(y: Int, mo: Int, d: Int): Boolean {
+        val c = Calendar.getInstance()
+        c.clear()
+        c.set(y, mo - 1, d, 0, 0, 0)
+        return c.timeInMillis < todayMidnight()
     }
 }

@@ -362,26 +362,8 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "الجلسة بتتحسب بالوقت الحقيقي، فلو قفلت الشاشة التايمر بيكمل لوحده. الكبسولة مش بتتحدث غير وهي ظاهرة، والشاشة الدائمة بتحدّثه مرة في الدقيقة. الإيقاف المؤقت والاستكمال من هنا بس، مش من شاشة القفل."; textSize = 12f })
             addView(TextView(this@MainActivity).apply { text = "الامتحانات (عدّاد في نفس الكبسولة تحت الساعة)"; textSize = 15f; setPadding(0, dp(14), 0, 0) })
             val examBox = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            fun refreshExams() {
-                examBox.removeAllViews()
-                val list = Exams.all(this@MainActivity)
-                if (list.isEmpty()) {
-                    examBox.addView(TextView(this@MainActivity).apply { text = "مفيش امتحانات مضافة، الكبسولة بتفضل فاضية"; textSize = 13f })
-                }
-                list.forEachIndexed { i, e ->
-                    val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                    row.addView(Button(this@MainActivity).apply {
-                        text = "حذف"; textSize = 11f
-                        setOnClickListener { Exams.remove(this@MainActivity, i); refreshExams() }
-                    })
-                    row.addView(TextView(this@MainActivity).apply {
-                        text = "${e.name} — ${e.day}/${e.month}/${e.year}"
-                        textSize = 14f
-                        setPadding(dp(10), 0, 0, 0)
-                    }, LinearLayout.LayoutParams(0, -2, 1f))
-                    examBox.addView(row)
-                }
-            }
+            examBoxView = examBox
+            fun refreshExams() { refreshExamRows() }
             addView(examBox)
             addView(Button(this@MainActivity).apply {
                 text = "أضف امتحان"
@@ -567,6 +549,7 @@ class MainActivity : Activity() {
                 undoBtn.visibility = View.VISIBLE
                 resCard.visibility = View.VISIBLE
                 refreshStudyUi()
+                refreshExamRows()
                 refresh()
             }
         }
@@ -640,6 +623,7 @@ class MainActivity : Activity() {
         }
         logView.text = ""
         synchronized(Agent.log) { Agent.log.forEach { append(it) } }
+        refreshExamRows()
         refresh()
     }
 
@@ -660,6 +644,31 @@ class MainActivity : Activity() {
                 .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, c)))
         } catch (e: Exception) {
             try { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } catch (e2: Exception) {}
+        }
+    }
+
+    private var examBoxView: LinearLayout? = null
+
+    /** Rebuilds the exam rows from the same store the agent writes and the capsule reads. */
+    private fun refreshExamRows() {
+        val box = examBoxView ?: return
+        box.removeAllViews()
+        val list = Exams.all(this)
+        if (list.isEmpty()) {
+            box.addView(TextView(this).apply { text = "مفيش امتحانات مضافة، الكبسولة بتفضل فاضية"; textSize = 13f })
+        }
+        list.forEachIndexed { i, e ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(Button(this).apply {
+                text = "حذف"; textSize = 11f
+                setOnClickListener { Exams.remove(this@MainActivity, i); refreshExamRows() }
+            })
+            row.addView(TextView(this).apply {
+                text = "${e.name} — ${e.day}/${e.month}/${e.year}"
+                textSize = 14f
+                setPadding(dp(10), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(row)
         }
     }
 
