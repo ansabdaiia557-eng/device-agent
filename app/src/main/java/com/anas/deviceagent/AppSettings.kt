@@ -199,8 +199,8 @@ object AppSettings {
         }
         if (added.isEmpty() && there.isEmpty()) return "error: مقدرتش أضيف ولا امتحان من الرسالة دي: " + bad.joinToString(" · ")
         val sb = StringBuilder("ok: اتضاف ").append(added.size).append(" امتحان")
-        if (added.isNotEmpty()) sb.append(": ").append(added.joinToString(" · "))
-        if (there.isNotEmpty()) sb.append(if (added.isEmpty()) "" else " · ").append("كانوا موجودين: ").append(there.joinToString(" · "))
+        if (added.isNotEmpty()) sb.append(": ").append(added.mapIndexed { i, e -> "${i + 1}) $e" }.joinToString(" · "))
+        if (there.isNotEmpty()) sb.append(if (added.isEmpty()) "" else " · ").append("كانوا موجودين: ").append(there.mapIndexed { i, e -> "${i + 1}) $e" }.joinToString(" · "))
         if (bad.isNotEmpty()) sb.append(" · مش فاهم دول: ").append(bad.joinToString(" · "))
         sb.append(" · عندك ").append(Exams.all(c).size).append(" امتحان")
         return sb.toString()
