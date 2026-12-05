@@ -43,6 +43,15 @@ object LockAssets {
             Canvas(comp).apply { drawBitmap(p, 0f, 0f, null); drawBitmap(c, 0f, 0f, null) }
             blurPC = glassBlur(comp)
             if (comp !== p && comp !== c) comp.recycle()
+            // A cut-out that covers the frame is a bad mask. It must never be drawn over
+            // the clock, and a photo stored from such a mask is thrown away entirely.
+            val cov = alphaCoverage(c)
+            if (cov < 0.02f || cov > 0.55f) {
+                UserPhoto.photoFile(ctx).delete()
+                UserPhoto.cutFile(ctx).delete()
+                reset()
+                return
+            }
             glow = c.extractAlpha(Paint().apply { maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL) }, null)
             cut = c
             photo = p
@@ -57,6 +66,23 @@ object LockAssets {
     }
 
     /** Light (~10% visual) blur for the liquid glass: downscale to ~240 wide, box blur r5, kept small and drawn scaled. */
+    /** How much of the frame the cut-out actually covers, sampled. */
+    private fun alphaCoverage(b: Bitmap): Float {
+        var hit = 0
+        var n = 0
+        var y = 0
+        while (y < b.height) {
+            var x = 0
+            while (x < b.width) {
+                if ((b.getPixel(x, y) ushr 24) > 40) hit++
+                n++
+                x += 4
+            }
+            y += 4
+        }
+        return if (n == 0) 0f else hit.toFloat() / n
+    }
+
     private fun glassBlur(src: Bitmap): Bitmap {
         val scale = Math.max(1, src.width / 240)
         return blur(src, scale, 5)

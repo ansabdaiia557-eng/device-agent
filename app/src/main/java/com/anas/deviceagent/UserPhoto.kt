@@ -89,7 +89,17 @@ object UserPhoto {
             return "error: القص محصلش (${e.javaClass.simpleName})"
         } ?: return "error: مالقيتش شخص في الصورة، جرّب صورة فيها شخص واضح"
         val box = personBox(mask)
-        if (box == null) return "error: الشخص صغير أوي أو مش واضح في الصورة"
+        if (box == null) return "error: مقدرتش ألاقي شخص في الصورة، جرّب صورة حقيقية فيها شخص واضح"
+        // A mask that came out as the whole picture is not a person. Applying it would
+        // paste the entire photo over the clock, so it is refused instead.
+        var covered = 0
+        for (a in mask) if (a > 40) covered++
+        val cov = covered.toFloat() / (W * H)
+        val boxW = (box.right - box.left + 1).toFloat() / W
+        val boxH = (box.bottom - box.top + 1).toFloat() / H
+        if (cov > 0.55f || (boxW > 0.9f && boxH > 0.9f) || boxH > 0.95f)
+            return "error: مقدرتش أفصل شخص عن الخلفية في الصورة دي (القص طلع الصورة كلها) فمش هحطها. " +
+                "جرّب صورة حقيقية فيها شخص والخلفية باينة حواليه، وشاشة القفل زي ما هي"
         val fitted = try { fit(cover, mask, box) } catch (e: Throwable) {
             return "error: التركيب فشل (${e.javaClass.simpleName})"
         }
@@ -211,19 +221,23 @@ object UserPhoto {
         cover.getPixels(cp, 0, W, 0, 0, W, H)
         val px = IntArray(W * H)
         val alpha = IntArray(W * H)
+        val inside = BooleanArray(W * H)
         for (y in 0 until H) {
-            var fy = y.toFloat()
-            if (fy < y0) fy = 2f * y0 - fy else if (fy >= y1) fy = 2f * y1 - fy
-            val cy = ((fy - dy) / k).toInt().coerceIn(0, H - 1)
+            val inY = y >= y0 && y < y1
+            val cy = ((y - dy) / k).toInt().coerceIn(0, H - 1)
             for (x in 0 until W) {
-                var fx = x.toFloat()
-                if (fx < x0) fx = 2f * x0 - fx else if (fx >= x1) fx = 2f * x1 - fx
-                val cx2 = ((fx - dx) / k).toInt().coerceIn(0, W - 1)
+                val inX = x >= x0 && x < x1
+                val cxx = ((x - dx) / k).toInt().coerceIn(0, W - 1)
                 val i = y * W + x
-                px[i] = cp[cy * W + cx2]
-                alpha[i] = mask[cy * W + cx2]
+                px[i] = cp[cy * W + cxx]
+                alpha[i] = mask[cy * W + cxx]
+                inside[i] = inX && inY
             }
         }
+        // Whatever the photo no longer covers is filled from its own edge colour and
+        // darkened outwards: no mirroring, no tiling, and never a repeat of the subject.
+        fillBands(px, x0, x1, y0, y1)
+        for (i in 0 until W * H) if (!inside[i]) alpha[i] = 0
         // 1px feather so the silhouette edge is smooth rather than stair-stepped
         val soft = IntArray(W * H)
         for (y in 0 until H) for (x in 0 until W) {
@@ -238,10 +252,10 @@ object UserPhoto {
                     sum += alpha[yy * W + xx]; cnt++
                 }
             }
-            soft[y * W + x] = sum / cnt
+            val i = y * W + x
+            soft[i] = if (inside[i]) sum / cnt else 0
         }
         for (i in 0 until W * H) px[i] = (px[i] and 0x00FFFFFF) or (soft[i] shl 24)
-        // frame: the fitted photo as it is shown behind the clock (fully opaque)
         val framePx = IntArray(W * H)
         for (i in 0 until W * H) framePx[i] = (px[i] and 0x00FFFFFF) or (0xFF shl 24)
         val frameBmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
@@ -250,4 +264,92 @@ object UserPhoto {
         cutBmp.setPixels(px, 0, W, 0, 0, W, H)
         return Pair(frameBmp, cutBmp)
     }
+
+    private fun shade(c: Int, f: Float): Int {
+        val r = (((c shr 16) and 255) * f).toInt().coerceIn(0, 255)
+        val g = (((c shr 8) and 255) * f).toInt().coerceIn(0, 255)
+        val b = ((c and 255) * f).toInt().coerceIn(0, 255)
+        return (r shl 16) or (g shl 8) or b
+    }
+
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        val r = (((a shr 16) and 255) * (1f - t) + ((b shr 16) and 255) * t).toInt().coerceIn(0, 255)
+        val g = (((a shr 8) and 255) * (1f - t) + ((b shr 8) and 255) * t).toInt().coerceIn(0, 255)
+        val bl = ((a and 255) * (1f - t) + (b and 255) * t).toInt().coerceIn(0, 255)
+        return (r shl 16) or (g shl 8) or bl
+    }
+
+    /** Average colour of the rows from r0 to r1, so a band never repeats the subject. */
+    private fun stripColor(px: IntArray, r0: Int, r1: Int): Int {
+        val a = Math.min(r0, r1).coerceIn(0, H - 1)
+        val b = Math.max(r0, r1).coerceIn(0, H - 1)
+        var r = 0L; var g = 0L; var bl = 0L; var n = 0L
+        for (y in a..b) for (x in 0 until W) {
+            val p = px[y * W + x]
+            r += (p shr 16) and 255; g += (p shr 8) and 255; bl += p and 255; n++
+        }
+        if (n == 0L) return 0
+        return (((r / n).toInt()) shl 16) or (((g / n).toInt()) shl 8) or ((bl / n).toInt())
+    }
+
+    /**
+     * Fills the bands the photo does not reach with the average colour of its own edge,
+     * darkened outwards and cross-faded into the photo. Nothing is mirrored or tiled, so
+     * the subject can never be repeated.
+     */
+    private fun fillBands(px: IntArray, x0: Float, x1: Float, y0: Float, y1: Float) {
+        val topEnd = y0.toInt().coerceIn(0, H)
+        val botStart = y1.toInt().coerceIn(0, H)
+        if (topEnd > 0) {
+            val c = stripColor(px, topEnd, Math.min(H - 1, topEnd + 23))
+            for (y in 0 until topEnd) {
+                val col = shade(c, 0.35f + 0.65f * (y.toFloat() / topEnd))
+                for (x in 0 until W) px[y * W + x] = col
+            }
+            for (i in 0 until 32) {
+                val y = topEnd + i
+                if (y >= H) break
+                val t = 1f - i / 32f
+                for (x in 0 until W) px[y * W + x] = mix(px[y * W + x], c, t)
+            }
+        }
+        if (botStart < H) {
+            val c = stripColor(px, Math.max(0, botStart - 24), botStart - 1)
+            val span = Math.max(1, H - botStart)
+            for (y in botStart until H) {
+                val col = shade(c, 0.35f + 0.65f * ((H - 1 - y).toFloat() / span))
+                for (x in 0 until W) px[y * W + x] = col
+            }
+            for (i in 0 until 32) {
+                val y = botStart - 1 - i
+                if (y < 0) break
+                val t = 1f - i / 32f
+                for (x in 0 until W) px[y * W + x] = mix(px[y * W + x], c, t)
+            }
+        }
+        val leftEnd = x0.toInt().coerceIn(0, W)
+        val rightStart = x1.toInt().coerceIn(0, W)
+        if (leftEnd > 0 || rightStart < W) {
+            for (y in 0 until H) {
+                if (leftEnd > 0) {
+                    var r = 0L; var g = 0L; var bl = 0L; var n = 0L
+                    for (x in leftEnd until Math.min(W, leftEnd + 24)) {
+                        val p = px[y * W + x]; r += (p shr 16) and 255; g += (p shr 8) and 255; bl += p and 255; n++
+                    }
+                    val c = if (n == 0L) 0 else (((r / n).toInt()) shl 16) or (((g / n).toInt()) shl 8) or ((bl / n).toInt())
+                    for (x in 0 until leftEnd) px[y * W + x] = shade(c, 0.35f + 0.65f * (x.toFloat() / leftEnd))
+                }
+                if (rightStart < W) {
+                    var r = 0L; var g = 0L; var bl = 0L; var n = 0L
+                    for (x in Math.max(0, rightStart - 24) until rightStart) {
+                        val p = px[y * W + x]; r += (p shr 16) and 255; g += (p shr 8) and 255; bl += p and 255; n++
+                    }
+                    val c = if (n == 0L) 0 else (((r / n).toInt()) shl 16) or (((g / n).toInt()) shl 8) or ((bl / n).toInt())
+                    val span = Math.max(1, W - rightStart)
+                    for (x in rightStart until W) px[y * W + x] = shade(c, 0.35f + 0.65f * ((W - 1 - x).toFloat() / span))
+                }
+            }
+        }
+    }
+
 }

@@ -165,7 +165,29 @@ The user's message may also be a single short command; then one step is enough."
     @Volatile private var lastImage: String? = null
     @Volatile private var currentGoal: String = ""
 
-    private fun defaultVision(base: String) = if (base.contains("openrouter")) "meta-llama/llama-4-scout" else "meta-llama/llama-4-scout-17b-16e-instruct"
+    /**
+     * Vision models that read images today. Groq shut down
+     * meta-llama/llama-4-scout-17b-16e-instruct on 17 July 2026, so a saved value of
+     * that id is ignored instead of failing every image.
+     */
+    private fun defaultVision(base: String) = when {
+        base.contains("groq") -> "qwen/qwen3.8-27b"
+        base.contains("openrouter") -> "meta-llama/llama-4-scout"
+        else -> "qwen/qwen3.8-27b"
+    }
+
+    private val RETIRED_GROQ_VISION = setOf(
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "llama-3.2-11b-vision-preview",
+        "llama-3.2-90b-vision-preview"
+    )
+
+    private fun visionModel(prefs: android.content.SharedPreferences, key: String, base: String): String {
+        val saved = (prefs.getString(key, "") ?: "").trim()
+        if (saved.isNotEmpty() && !(base.contains("groq") && saved in RETIRED_GROQ_VISION)) return saved
+        return defaultVision(base)
+    }
 
     private fun describeImage(ctx: Context, path: String, goal: String): String {
         val bytes = java.io.File(path).readBytes()
@@ -175,11 +197,17 @@ The user's message may also be a single short command; then one step is enough."
         var last = ""
         for ((i, pv) in provs.withIndex()) {
             val key = if (pv === provs[0] && provs[0].base == prefs.getString("base2", "")?.trim()) "vmodel2" else "vmodel3"
-            val vm = (prefs.getString(key, "") ?: "").trim().ifEmpty { defaultVision(pv.base) }
+            val vm = visionModel(prefs, key, pv.base)
             try { return OpenAiCompat.describe(pv.base, pv.key, vm, prompt, b64) }
-            catch (e: Exception) { if (stop) throw e; last = e.message ?: ""; say("⚠️ تحليل الصورة فشل مع ${vm}") }
+            catch (e: Exception) {
+                if (stop) throw e
+                last = e.message ?: ""
+                say("⚠️ تحليل الصورة فشل مع $vm\n${last.take(160)}\nغيّر موديل الصور من الإعدادات لموديل بيقرا صور")
+            }
         }
-        return "(image analysis failed: ${last.take(150)}. Tell the user vision needs a vision model, set it in settings.)"
+        return "(image analysis failed: ${last.take(200)}. The configured vision model could not read the image: " +
+            "tell the user plainly that the model in the image-model field cannot read images, give them the provider " +
+            "error above, and say which field to change.)"
     }
 
     private fun wallpaperBase(j: JSONObject): String {
