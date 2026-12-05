@@ -31,9 +31,33 @@ enum class SlotState { NONE, STUDY_RUNNING, STUDY_PAUSED, STUDY_DONE, DND, SLEEP
  * through its notification listener.
  */
 object Slot {
-    /** The live-activity slot under the clock, on the right. 420 x 92 design px. */
-    val RECT = RectF(198f, 844f, 618f, 936f)
+    /** The live-activity slot under the clock, centred on the 720-wide design. 420 x 92 design px. */
+    val RECT = RectF(150f, 844f, 570f, 936f)
     const val RAD = 46f
+
+    /**
+     * Capsule geometry anchor: [CX] is the horizontal centre of the
+     * 720-wide design (360), so the left and right screen margins are
+     * equal. Each state gets a width suitable for its own content,
+     * resized symmetrically around [CX], with the content block centred
+     * inside (see CapsuleDraw.layout). The vertical span never moves.
+     */
+    const val CX = 360f
+    const val CY = 890f
+    const val TOP = 844f
+    const val BOT = 936f
+    const val PAD = 24f          // symmetric inner padding around the content block
+    const val GAP = 16.5f        // ring -> text gap
+    const val VAL_GAP = 12f      // text -> value gap
+    const val HINT_GAP = 14f     // text -> hint gap (done state)
+    const val RING_R = 30f
+    const val RING_SW = 7f
+    const val RING_OUT = RING_R + RING_SW / 2f   // 33.5, outer radius incl. stroke
+    const val RING_D = RING_OUT * 2f             // 67
+    const val MAXW = 584f        // screen-safe width cap (never binding for current texts)
+
+    /** Widest capsule footprint (done state, popped): the invalidation cover. */
+    val MAXRECT = RectF(CX - 254f, TOP, CX + 254f, BOT)
 
     private fun p(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
 
@@ -107,13 +131,6 @@ object CapsuleDraw {
     private val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f }
     private val shadeP = Paint(Paint.ANTI_ALIAS_FLAG)
     private val refrP = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val arcR = RectF()
-    private val glyphP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glyphStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-    }
-    private val path = Path()
     private val clipPath = Path()
     private val m = Matrix()
     private val srcR = RectF()
@@ -175,189 +192,140 @@ object CapsuleDraw {
         c.restore()
     }
 
-    fun ring(c: Canvas, cx: Float, cy: Float, rad: Float, sw: Float, frac: Float, color: Int, alpha: Int, trackAlpha: Int) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        ringP.strokeWidth = sw
-        ringP.color = Color.WHITE
-        ringP.alpha = (trackAlpha * a / 255f).toInt().coerceIn(0, 255)
-        c.drawCircle(cx, cy, rad, ringP)
-        val sweep = 360f * frac.coerceIn(0f, 1f)
-        if (sweep > 0f) {
-            ringP.color = color
-            ringP.alpha = a
-            arcR.set(cx - rad, cy - rad, cx + rad, cy + rad)
-            c.drawArc(arcR, -90f, sweep, false, ringP)
-        }
-    }
+    /** One state's laid-out capsule: rect, content anchors and fitted text. */
+    class Layout(
+        val rect: RectF,
+        val rx: Float,          // ring centre x
+        val tx: Float,          // title/sub left x
+        val vx: Float,          // value/hint right x
+        val title: String, val titleSize: Float,
+        val sub: String, val subSize: Float,
+        val value: String,      // "" when the state has no value column
+        val hint: String,       // "" when the state has no hint
+        val ringFrac: Float, val ringColor: Int,
+        val ringDim: Float,     // ring alpha scale (paused)
+        val valueDim: Float     // value alpha scale (paused)
+    )
 
-    /** Open book: two page polygons with a text line on each. */
-    fun book(c: Canvas, cx: Float, cy: Float, hw: Float = 13f, hh: Float = 10f, alpha: Int = 255) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        val g = 1.6f
-        glyphP.style = Paint.Style.FILL
-        glyphP.color = Color.WHITE
-        glyphP.alpha = a
-        path.reset()
-        path.moveTo(cx - hw, cy - hh * 0.72f); path.lineTo(cx - g, cy - hh * 0.34f)
-        path.lineTo(cx - g, cy + hh * 0.78f); path.lineTo(cx - hw, cy + hh * 0.42f); path.close()
-        c.drawPath(path, glyphP)
-        path.reset()
-        path.moveTo(cx + hw, cy - hh * 0.72f); path.lineTo(cx + g, cy - hh * 0.34f)
-        path.lineTo(cx + g, cy + hh * 0.78f); path.lineTo(cx + hw, cy + hh * 0.42f); path.close()
-        c.drawPath(path, glyphP)
-        glyphP.style = Paint.Style.STROKE
-        glyphP.strokeWidth = 1.6f
-        glyphP.color = Color.rgb(40, 44, 52)
-        glyphP.alpha = (150 * a / 255f).toInt()
-        c.drawLine(cx - hw + 3f, cy - hh * 0.28f, cx - g - 2.5f, cy - hh * 0.02f, glyphP)
-        c.drawLine(cx + g + 2.5f, cy - hh * 0.02f, cx + hw - 3f, cy - hh * 0.28f, glyphP)
-        glyphP.style = Paint.Style.FILL
-    }
-
-    fun check(c: Canvas, cx: Float, cy: Float, alpha: Int = 255) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        glyphStroke.color = Color.WHITE
-        glyphStroke.alpha = a
-        glyphStroke.strokeWidth = 5.5f
-        path.reset()
-        path.moveTo(cx - 11f, cy + 0.5f); path.lineTo(cx - 3.5f, cy + 8f); path.lineTo(cx + 12f, cy - 9f)
-        c.drawPath(path, glyphStroke)
-    }
-
-    fun pauseBars(c: Canvas, cx: Float, cy: Float, alpha: Int = 255) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        glyphP.color = Color.WHITE
-        glyphP.alpha = a
-        c.drawRoundRect(cx - 10f, cy - 11f, cx - 3.5f, cy + 11f, 3f, 3f, glyphP)
-        c.drawRoundRect(cx + 3.5f, cy - 11f, cx + 10f, cy + 11f, 3f, 3f, glyphP)
-    }
-
-    fun noEntry(c: Canvas, cx: Float, cy: Float, s: Float, alpha: Int = 255) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        glyphStroke.color = Color.WHITE
-        glyphStroke.alpha = a
-        glyphStroke.strokeWidth = s * 0.14f
-        c.drawCircle(cx, cy, s * 0.42f, glyphStroke)
-        c.drawLine(cx - s * 0.30f, cy, cx + s * 0.30f, cy, glyphStroke)
-    }
-
-    fun moon(c: Canvas, cx: Float, cy: Float, s: Float, alpha: Int = 255) {
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
-        path.reset()
-        path.addCircle(cx, cy, s * 0.46f, Path.Direction.CW)
-        path.op(path, Path().apply { addCircle(cx + s * 0.27f, cy - s * 0.17f, s * 0.40f, Path.Direction.CW) }, Path.Op.DIFFERENCE)
-        glyphP.color = Color.WHITE
-        glyphP.alpha = a
-        c.drawPath(path, glyphP)
-        glyphP.alpha = (a * 0.85f).toInt()
-        c.drawCircle(cx + s * 0.30f, cy - s * 0.44f, s * 0.045f, glyphP)
-        c.drawCircle(cx + s * 0.42f, cy - s * 0.24f, s * 0.032f, glyphP)
-    }
-
-    /** Shrinks [p] until [text] fits [maxWidth], never below [min]. */
-    private fun fit(p: TextPaint, text: String, size: Float, min: Float, maxWidth: Float) {
-        p.textSize = size
-        while (p.textSize > min && p.measureText(text) > maxWidth) p.textSize -= 0.5f
-    }
-
-    fun content(c: Canvas, ctx: Context, st: SlotState, s: StudyTimer.Session?, cd: Exams.Countdown?, alpha: Int, master: Float) {
-        val r = Slot.RECT
-        val rx = r.left + 54f
-        val cy = r.centerY()
-        val tx = r.left + 104f
-        val vx = r.right - 24f
-        val a = alpha.coerceIn(0, 255)
-        if (a <= 0) return
+    private fun ensureFonts() {
         if (titleP.typeface !== Cairo.bold) { titleP.typeface = Cairo.bold; valueP.typeface = Cairo.bold }
         if (subP.typeface !== Cairo.medium) { subP.typeface = Cairo.medium; hintP.typeface = Cairo.medium }
+    }
+
+    /** Shrinks [p] until [text] fits [maxWidth], never below [min]. Returns the fitted size. */
+    private fun fit(p: TextPaint, text: String, size: Float, min: Float, maxWidth: Float): Float {
+        p.textSize = size
+        while (p.textSize > min && p.measureText(text) > maxWidth) p.textSize -= 0.5f
+        return p.textSize
+    }
+
+    /**
+     * Per-state layout. The content block (ring + gap + texts + gap + value)
+     * is measured, the capsule width is the block plus symmetric padding,
+     * and the rect is centred on Slot.CX (the screen centre): the vertical
+     * span never moves, the width suits the state's content, and the block
+     * sits centred inside with equal margins on both sides.
+     */
+    fun layout(ctx: Context, st: SlotState, s: StudyTimer.Session?, cd: Exams.Countdown?): Layout {
+        ensureFonts()
+        var title = ""; var titleSize0 = 31f; var titleMin = 21f
+        var sub = ""; var subSize0 = 20f; var subMin = 14f
+        var value = ""; var hint = ""; var hintSize = 19f
+        var frac = 1f; var color = BLUE; var ringDim = 1f; var valueDim = 1f
+        var rightGap = Slot.VAL_GAP
         when (st) {
             SlotState.STUDY_RUNNING, SlotState.STUDY_PAUSED -> {
                 val paused = st == SlotState.STUDY_PAUSED
-                ring(c, rx, cy, 30f, 7f, s?.progress ?: 0f, BLUE, if (paused) (a * 0.55f).toInt() else a, 70)
-                if (paused) pauseBars(c, rx, cy, a) else book(c, rx, cy, 13f, 10f, a)
-                val value = s?.clock() ?: "25:00"
-                valueP.textSize = 46f
-                val valW = valueP.measureText(value)
-                val title = if (paused) "موقوف" else "مذاكرة"
-                val sub = if (paused) "من الإعدادات" else "جلسة ${s?.minutes ?: 25} دقيقة"
-                fit(titleP, title, 31f, 21f, vx - valW - 12f - tx)
-                titleP.alpha = a
-                c.drawText(title, tx, cy - 2f, titleP)
-                fit(subP, sub, 20f, 14f, vx - valW - 12f - tx)
-                subP.alpha = (185 * master).toInt().coerceIn(0, 255)
-                c.drawText(sub, tx, cy + 27f, subP)
-                valueP.alpha = if (paused) (a * 0.75f).toInt() else a
-                c.drawText(value, vx, cy + 2f, valueP)
-                hintP.textSize = 19f
-                hintP.alpha = (180 * master).toInt().coerceIn(0, 255)
-                c.drawText("متبقي", vx, cy + 29f, hintP)
+                frac = s?.progress ?: 0f; color = BLUE
+                if (paused) { ringDim = 0.55f; valueDim = 0.75f }
+                title = if (paused) "موقوف" else "مذاكرة"
+                sub = if (paused) "من الإعدادات" else "جلسة ${s?.minutes ?: 25} دقيقة"
+                value = s?.clock() ?: "25:00"; hint = "متبقي"
             }
             SlotState.STUDY_DONE -> {
-                ring(c, rx, cy, 30f, 7f, 1f, GREEN, a, 70)
-                check(c, rx, cy, a)
-                val hint = "اضغط للإغلاق"
-                hintP.textSize = 17f
-                val hintW = hintP.measureText(hint)
-                fit(titleP, "خلصت! أحسنت", 32f, 20f, vx - hintW - 14f - tx)
-                titleP.alpha = a
-                c.drawText("خلصت! أحسنت", tx, cy - 2f, titleP)
-                fit(subP, "أنجزت جلسة ${s?.minutes ?: 25} دقيقة", 20f, 13f, vx - hintW - 14f - tx)
-                subP.alpha = (190 * master).toInt().coerceIn(0, 255)
-                c.drawText("أنجزت جلسة ${s?.minutes ?: 25} دقيقة", tx, cy + 27f, subP)
-                hintP.alpha = (160 * master).toInt().coerceIn(0, 255)
-                c.drawText(hint, vx, cy + 2f, hintP)
+                frac = 1f; color = GREEN
+                title = "خلصت! أحسنت"; titleSize0 = 32f; titleMin = 20f
+                sub = "أنجزت جلسة ${s?.minutes ?: 25} دقيقة"; subMin = 13f
+                hint = "اضغط للإغلاق"; hintSize = 17f; rightGap = Slot.HINT_GAP
             }
             SlotState.EXAM -> {
-                ring(c, rx, cy, 30f, 7f, 1f, AMBER, a, 70)
+                frac = 1f; color = AMBER
                 if (cd != null) {
-                    valueP.textSize = 24f
-                    valueP.textAlign = Paint.Align.CENTER
-                    valueP.alpha = a
-                    c.drawText(Exams.arabic(cd.days), rx, cy + 9f, valueP)
-                    valueP.textAlign = Paint.Align.RIGHT
-                    valueP.textSize = 46f
-                    val valW = valueP.measureText(Exams.arabic(cd.days))
-                    fit(titleP, "امتحان", 31f, 21f, vx - valW - 12f - tx)
-                    titleP.alpha = a
-                    c.drawText("امتحان", tx, cy - 2f, titleP)
-                    fit(subP, "${cd.name} • ${dayLine(ctx, cd)}", 19f, 13f, vx - valW - 12f - tx)
-                    subP.alpha = (185 * master).toInt().coerceIn(0, 255)
-                    c.drawText("${cd.name} • ${dayLine(ctx, cd)}", tx, cy + 27f, subP)
-                    valueP.alpha = a
-                    c.drawText(Exams.arabic(cd.days), vx, cy + 2f, valueP)
-                    hintP.textSize = 19f
-                    hintP.alpha = (180 * master).toInt().coerceIn(0, 255)
-                    c.drawText(if (cd.today) "النهاردة" else "يوم", vx, cy + 29f, hintP)
+                    title = "امتحان"
+                    sub = "${cd.name} • ${dayLine(ctx, cd)}"; subSize0 = 19f; subMin = 13f
+                    value = Exams.arabic(cd.days); hint = if (cd.today) "النهاردة" else "يوم"
                 }
             }
             SlotState.SLEEP -> {
-                ring(c, rx, cy, 30f, 7f, 1f, COOL, a, 70)
-                moon(c, rx, cy, 30f, a)
-                fit(titleP, "وقت النوم", 31f, 21f, vx - tx)
-                titleP.alpha = a
-                c.drawText("وقت النوم", tx, cy - 2f, titleP)
-                val line = Slot.sleepLine(ctx)
-                fit(subP, line, 19f, 13f, vx - tx)
-                subP.alpha = (185 * master).toInt().coerceIn(0, 255)
-                c.drawText(line, tx, cy + 27f, subP)
+                frac = 1f; color = COOL
+                title = "وقت النوم"; sub = Slot.sleepLine(ctx); subSize0 = 19f; subMin = 13f
             }
             SlotState.DND -> {
-                ring(c, rx, cy, 30f, 7f, 1f, GREY, a, 70)
-                noEntry(c, rx, cy, 31f, a)
-                fit(titleP, "عدم الإزعاج", 31f, 21f, vx - tx)
-                titleP.alpha = a
-                c.drawText("عدم الإزعاج", tx, cy - 2f, titleP)
-                fit(subP, "الإشعارات متوقفة", 19f, 13f, vx - tx)
-                subP.alpha = (185 * master).toInt().coerceIn(0, 255)
-                c.drawText("الإشعارات متوقفة", tx, cy + 27f, subP)
+                frac = 1f; color = GREY
+                title = "عدم الإزعاج"; sub = "الإشعارات متوقفة"; subSize0 = 19f; subMin = 13f
             }
             else -> {}
+        }
+        valueP.textSize = 46f
+        val valueW = if (value.isEmpty()) 0f else valueP.measureText(value)
+        hintP.textSize = hintSize
+        val hintW = if (hint.isEmpty()) 0f else hintP.measureText(hint)
+        val rightW = maxOf(valueW, hintW)
+        val right = if (rightW > 0f) rightGap + rightW else 0f
+        val availText = Slot.MAXW - 2f * Slot.PAD - Slot.RING_D - Slot.GAP - right
+        val titleSize = fit(titleP, title, titleSize0, titleMin, availText)
+        val subSize = fit(subP, sub, subSize0, subMin, availText)
+        val textW = maxOf(titleP.measureText(title), subP.measureText(sub))
+        val blockW = Slot.RING_D + Slot.GAP + textW + right
+        val w = blockW + 2f * Slot.PAD
+        val rect = RectF(Slot.CX - w / 2f, Slot.TOP, Slot.CX + w / 2f, Slot.BOT)
+        val blockLeft = Slot.CX - blockW / 2f
+        return Layout(rect, blockLeft + Slot.RING_OUT, blockLeft + Slot.RING_D + Slot.GAP,
+            blockLeft + blockW, title, titleSize, sub, subSize, value, hint,
+            frac, color, ringDim, valueDim)
+    }
+
+    fun content(c: Canvas, st: SlotState, lay: Layout, cd: Exams.Countdown?, alpha: Int, master: Float) {
+        val a = alpha.coerceIn(0, 255)
+        if (a <= 0) return
+        val cy = Slot.CY
+        val rx = lay.rx; val tx = lay.tx; val vx = lay.vx
+        GlassIcons.ring(c, rx, cy, Slot.RING_R, Slot.RING_SW, lay.ringFrac, lay.ringColor,
+            (a * lay.ringDim).toInt().coerceIn(0, 255), 70)
+        when (st) {
+            SlotState.STUDY_RUNNING -> GlassIcons.book(c, rx, cy, 32f, Color.WHITE, a)
+            SlotState.STUDY_PAUSED -> GlassIcons.pause(c, rx, cy, 33f, Color.WHITE, a)
+            SlotState.STUDY_DONE -> GlassIcons.check(c, rx, cy, 34.5f, Color.WHITE, a, 3.8f)
+            SlotState.EXAM -> if (cd != null) {
+                valueP.textSize = 24f
+                valueP.textAlign = Paint.Align.CENTER
+                valueP.alpha = a
+                c.drawText(Exams.arabic(cd.days), rx, cy + 9f, valueP)
+                valueP.textAlign = Paint.Align.RIGHT
+            }
+            SlotState.SLEEP -> GlassIcons.moon(c, rx, cy, 35f, Color.WHITE, a)
+            SlotState.DND -> GlassIcons.bellOff(c, rx, cy, 35f, Color.WHITE, a)
+            else -> {}
+        }
+        if (lay.title.isNotEmpty()) {
+            titleP.textSize = lay.titleSize
+            titleP.alpha = a
+            c.drawText(lay.title, tx, cy - 2f, titleP)
+        }
+        if (lay.sub.isNotEmpty()) {
+            subP.textSize = lay.subSize
+            subP.alpha = ((if (st == SlotState.STUDY_DONE) 190 else 185) * master).toInt().coerceIn(0, 255)
+            c.drawText(lay.sub, tx, cy + 27f, subP)
+        }
+        if (lay.value.isNotEmpty()) {
+            valueP.textSize = 46f
+            valueP.alpha = (a * lay.valueDim).toInt().coerceIn(0, 255)
+            c.drawText(lay.value, vx, cy + 2f, valueP)
+        }
+        if (lay.hint.isNotEmpty()) {
+            hintP.textSize = if (st == SlotState.STUDY_DONE) 17f else 19f
+            hintP.alpha = ((if (st == SlotState.STUDY_DONE) 160 else 180) * master).toInt().coerceIn(0, 255)
+            c.drawText(lay.hint, vx, cy + if (st == SlotState.STUDY_DONE) 2f else 29f, hintP)
         }
     }
 
@@ -503,7 +471,7 @@ class SlotCapsuleView(ctx: Context) : View(ctx) {
         val sc = LockDesign.scale(width, height)
         val ox = (width - LockDesign.W * sc) / 2f
         val oy = (height - LockDesign.H * sc) / 2f
-        val r = Slot.RECT
+        val r = Slot.MAXRECT
         val pad = 18f
         return android.graphics.Rect(
             (ox + (r.left - pad) * sc).toInt(),
@@ -526,13 +494,14 @@ class SlotCapsuleView(ctx: Context) : View(ctx) {
         if (master <= 0.01f || st == SlotState.NONE) return
         val s = StudyTimer.session(context)
         val cd = if (st == SlotState.EXAM) Exams.next(context) else null
-        val r = Slot.RECT
+        val lay = CapsuleDraw.layout(context, st, s, cd)
+        val r = lay.rect
         c.save()
         LockDesign.apply(c, width, height)
         c.scale((0.92f + 0.08f * vis.value) * popS.value, (0.92f + 0.08f * vis.value) * popS.value, r.centerX(), r.centerY())
         CapsuleDraw.body(c, r, Slot.RAD, (255f * master).toInt())
         val m = mixS.value.coerceIn(0f, 1f)
-        CapsuleDraw.content(c, context, st, s, cd, (255f * master * m).toInt().coerceIn(0, 255), master * m)
+        CapsuleDraw.content(c, st, lay, cd, (255f * master * m).toInt().coerceIn(0, 255), master * m)
         c.restore()
     }
 
@@ -542,7 +511,8 @@ class SlotCapsuleView(ctx: Context) : View(ctx) {
         val sc = LockDesign.scale(width, height)
         val dx = (px - (width - LockDesign.W * sc) / 2f) / sc
         val dy = (py - (height - LockDesign.H * sc) / 2f) / sc
-        return Slot.RECT.contains(dx, dy)
+        val lay = CapsuleDraw.layout(context, SlotState.STUDY_DONE, StudyTimer.session(context), null)
+        return lay.rect.contains(dx, dy)
     }
 
     /** Press feedback, the iOS way: a spring down and back. */

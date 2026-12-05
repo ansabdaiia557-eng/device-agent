@@ -261,63 +261,57 @@ class StudyTimerAlarmReceiver : BroadcastReceiver() {
  * that screen already runs. It is untouched by the lock-screen circle work.
  */
 object StudyDraw {
-    /** Always-On capsule: compact, under the widget icons, above the charging ring. */
+    /** Always-On capsule anchor: compact, under the widget icons, above the charging ring. */
     val AOD_RECT = RectF(150f, 790f, 570f, 886f)
+
+    // Capsule geometry: centre and vertical span never move; the width suits
+    // the content block (texts + gap + ring), resized symmetrically around
+    // the centre, with the block centred inside.
+    private const val CX = 360f
+    private const val TOP = 790f
+    private const val BOT = 886f
+    private const val PAD = 26f
+    private const val GAP = 14.3f
+    private const val RING_R = 24f
+    private const val RING_SW = RING_R * 0.14f
+    private const val RING_OUT = RING_R + RING_SW / 2f
+    private const val RING_D = RING_OUT * 2f
 
     private val GREEN = Color.rgb(52, 199, 89)
     private val back = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val glyphP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val tickPath = Path()
 
     private val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.RIGHT }
     private val subP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.NORMAL); textAlign = Paint.Align.RIGHT }
 
-    private fun book(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
-        val w = s * 0.60f
-        val h = s * 0.46f
-        c.drawRoundRect(RectF(cx - w, cy - h, cx - 1.6f, cy + h), 2.4f, 2.4f, p)
-        c.drawRoundRect(RectF(cx + 1.6f, cy - h, cx + w, cy + h), 2.4f, 2.4f, p)
-    }
-
-    private fun check(c: Canvas, cx: Float, cy: Float, s: Float, p: Paint) {
-        tickPath.reset()
-        tickPath.moveTo(cx - s * 0.34f, cy + s * 0.02f)
-        tickPath.lineTo(cx - s * 0.08f, cy + s * 0.28f)
-        tickPath.lineTo(cx + s * 0.36f, cy - s * 0.26f)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = s * 0.16f
-        p.strokeCap = Paint.Cap.ROUND
-        p.strokeJoin = Paint.Join.ROUND
-        c.drawPath(tickPath, p)
-        p.style = Paint.Style.FILL
-    }
-
     private fun iconRing(c: Canvas, cx: Float, cy: Float, r: Float, s: StudyTimer.Session, alpha: Int) {
-        trackP.strokeWidth = r * 0.14f
-        trackP.color = Color.WHITE
-        trackP.alpha = (alpha * 0.22f).toInt()
-        c.drawCircle(cx, cy, r, trackP)
         if (s.done) {
+            GlassIcons.ring(c, cx, cy, r, r * 0.14f, 0f, GREEN, alpha, 56)
             glyphP.color = GREEN
             glyphP.alpha = alpha
             c.drawCircle(cx, cy, r, glyphP)
-            glyphP.color = Color.WHITE
-            glyphP.alpha = alpha
-            check(c, cx, cy, r * 0.9f, glyphP)
+            GlassIcons.check(c, cx, cy, r * 0.96f, Color.WHITE, alpha, 3.6f)
             return
         }
-        trackP.color = GREEN
-        trackP.alpha = alpha
-        val sweep = 360f * s.progress
-        if (sweep > 0f) c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, sweep, false, trackP)
-        glyphP.color = Color.WHITE
-        glyphP.alpha = (alpha * 0.92f).toInt()
-        book(c, cx, cy, r * 0.92f, glyphP)
+        GlassIcons.ring(c, cx, cy, r, r * 0.14f, s.progress, GREEN, alpha, 56)
+        GlassIcons.book(c, cx, cy, r * 1.333f, Color.WHITE, (alpha * 0.92f).toInt())
     }
 
     fun aodCapsule(c: Canvas, s: StudyTimer.Session, alpha: Int) {
-        val r = AOD_RECT
+        titleP.textSize = 22f
+        titleP.color = Color.WHITE
+        titleP.alpha = (alpha * 0.92f).toInt()
+        subP.textSize = 16f
+        subP.color = Color.WHITE
+        subP.alpha = (alpha * 0.62f).toInt()
+        subP.textAlign = Paint.Align.RIGHT
+        val title = if (s.done) "خلصت" else "مذاكرة"
+        val sub = if (s.done) "أنجزت جلسة ${s.minutes} دقيقة" else "باقي ${s.minutesLeft()} دقيقة"
+        val textW = maxOf(titleP.measureText(title), subP.measureText(sub))
+        val blockW = textW + GAP + RING_D
+        val w = blockW + 2f * PAD
+        val r = RectF(CX - w / 2f, TOP, CX + w / 2f, BOT)
         val rad = 48f
         back.color = Color.argb((alpha * 0.55f).toInt(), 8, 10, 12)
         c.drawRoundRect(r, rad, rad, back)
@@ -327,22 +321,11 @@ object StudyDraw {
         c.drawRoundRect(r, rad, rad, trackP)
 
         val cy = r.centerY()
-        iconRing(c, r.right - 52f, cy, 24f, s, alpha)
+        val ringCx = r.right - PAD - RING_OUT
+        iconRing(c, ringCx, cy, RING_R, s, alpha)
 
-        titleP.textSize = 22f
-        titleP.color = Color.WHITE
-        titleP.alpha = (alpha * 0.92f).toInt()
-        subP.textSize = 16f
-        subP.color = Color.WHITE
-        subP.alpha = (alpha * 0.62f).toInt()
-        subP.textAlign = Paint.Align.RIGHT
-        val textRight = r.right - 92f
-        if (s.done) {
-            c.drawText("خلصت", textRight, cy - 2f, titleP)
-            c.drawText("أنجزت جلسة ${s.minutes} دقيقة", textRight, cy + 22f, subP)
-        } else {
-            c.drawText("مذاكرة", textRight, cy - 2f, titleP)
-            c.drawText("باقي ${s.minutesLeft()} دقيقة", textRight, cy + 22f, subP)
-        }
+        val textRight = ringCx - RING_OUT - GAP
+        c.drawText(title, textRight, cy - 2f, titleP)
+        c.drawText(sub, textRight, cy + 22f, subP)
     }
 }

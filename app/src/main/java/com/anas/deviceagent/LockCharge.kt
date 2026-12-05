@@ -27,23 +27,10 @@ object ChargePrefs {
 /** Shared charging-ring drawing (lock screen + Always-On), iOS green #34C759. */
 object ChargeDraw {
     val GREEN: Int = Color.rgb(52, 199, 89)
-    private val arcP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val boltP = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val boltPath = Path()
 
     fun bolt(c: Canvas, cx: Float, cy: Float, halfH: Float, alpha: Int) {
-        val a = alpha.coerceIn(0, 255); if (a <= 0) return
-        val hw = halfH * 0.56f
-        boltPath.reset()
-        boltPath.moveTo(cx + hw * 0.43f, cy - halfH)
-        boltPath.lineTo(cx - hw, cy + halfH * 0.16f)
-        boltPath.lineTo(cx - hw * 0.07f, cy + halfH * 0.16f)
-        boltPath.lineTo(cx - hw * 0.43f, cy + halfH)
-        boltPath.lineTo(cx + hw, cy - halfH * 0.16f)
-        boltPath.lineTo(cx + hw * 0.07f, cy - halfH * 0.16f)
-        boltPath.close()
-        boltP.color = GREEN; boltP.alpha = a
-        c.drawPath(boltPath, boltP)
+        // GlassIcons.bolt is the same polygon; size maps its 21-unit height to 2*halfH.
+        GlassIcons.bolt(c, cx, cy, halfH * 48f / 21f, GREEN, alpha)
     }
 
     /**
@@ -52,12 +39,7 @@ object ChargeDraw {
      */
     fun ring(c: Canvas, cx: Float, cy: Float, r: Float, strokeW: Float, level: Int, sweepFrac: Float, alpha: Int, trackAlpha: Int, boltHalfH: Float = r * 0.57f, boltAlpha: Int = alpha) {
         val a = alpha.coerceIn(0, 255); if (a <= 0) return
-        arcP.strokeWidth = strokeW
-        arcP.color = Color.WHITE; arcP.alpha = (trackAlpha * a / 255f).toInt().coerceIn(0, 255)
-        c.drawCircle(cx, cy, r, arcP)
-        arcP.color = GREEN; arcP.alpha = a
-        val sweep = 360f * level.coerceIn(0, 100) / 100f * sweepFrac.coerceIn(0f, 1f)
-        if (sweep > 0f) c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, sweep, false, arcP)
+        GlassIcons.ring(c, cx, cy, r, strokeW, level.coerceIn(0, 100) / 100f, GREEN, a, trackAlpha, sweepFrac)
         bolt(c, cx, cy, boltHalfH, boltAlpha)
     }
 }
@@ -250,8 +232,21 @@ class LockChargeView(ctx: Context) : View(ctx) {
         eta != null -> "Charging • $eta"
         else -> "Charging"
     }
-    /** The settled charge state is the same capsule the other states use. */
-    private fun capsuleRect(): RectF = RectF(Slot.RECT)
+    /**
+     * The settled charge state is the same capsule the other states use:
+     * width suitable for the ring + text block, centred on Slot.CX with
+     * symmetric padding, so the content sits centred inside.
+     */
+    private fun capsuleBlockW(): Float {
+        capPaint.textSize = 31f
+        return Slot.RING_D + Slot.GAP + capPaint.measureText(capsuleText())
+    }
+    private fun capsuleRect(): RectF {
+        val w = capsuleBlockW() + 2f * Slot.PAD
+        return RectF(Slot.CX - w / 2f, Slot.TOP, Slot.CX + w / 2f, Slot.BOT)
+    }
+    private fun capsuleRingCx(): Float = Slot.CX - capsuleBlockW() / 2f + Slot.RING_OUT
+    private fun capsuleTextX(): Float = Slot.CX - capsuleBlockW() / 2f + Slot.RING_D + Slot.GAP
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun smooth(a: Float, b: Float, x: Float): Float {
         val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3f - 2f * t)
@@ -273,7 +268,7 @@ class LockChargeView(ctx: Context) : View(ctx) {
         CapsuleDraw.body(c, card, rad, (255f * master).toInt())
         // the big ring shrinks into the circle's ring; the bolt fades as the
         // percentage takes its place inside the disc
-        val rcx = lerp(ringCx, cap.left + 54f, t)
+        val rcx = lerp(ringCx, capsuleRingCx(), t)
         val rcy = lerp(ringCy, cap.centerY(), t)
         val rr = lerp(ringR, 30f, t)
         ChargeDraw.ring(c, rcx, rcy, rr, lerp(9.5f, 7f, t), level, sweep.value,
@@ -293,7 +288,7 @@ class LockChargeView(ctx: Context) : View(ctx) {
             capPaint.textAlign = Paint.Align.LEFT
             capPaint.textSize = 31f
             capPaint.alpha = (255f * capA).toInt()
-            c.drawText(capsuleText(), cap.left + 104f, cap.centerY() + 11f, capPaint)
+            c.drawText(capsuleText(), capsuleTextX(), cap.centerY() + 11f, capPaint)
         }
         c.restore()
         c.restore()
