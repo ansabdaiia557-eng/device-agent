@@ -164,7 +164,32 @@ object Booster {
      * Turns one switch on or off. Returns what happened, in one short line, for the
      * panel to show under the row.
      */
+    /**
+     * His choice, kept. A switch that is on stays on across screens and restarts,
+     * and this is what gets applied when a match starts.
+     */
     fun toggle(c: Context, id: String, on: Boolean): String {
+        val msg = toggleInner(c, id, on)
+        if (!msg.startsWith("فشل") && !msg.startsWith("محتاج")) {
+            p(c).edit().putBoolean("booster_$id", on).apply()
+        }
+        return msg
+    }
+
+    /** Every switch he left on, applied in one go. */
+    fun applyDesired(c: Context): String {
+        if (!Sh.granted()) return "محتاج Shizuku"
+        var n = 0
+        rows().filter { it.ready && it.kind == KIND_SWITCH && it.id != "auto" }.forEach { r ->
+            if (isOn(c, r.id)) {
+                val m = toggleInner(c, r.id, true)
+                if (!m.startsWith("فشل") && !m.startsWith("محتاج")) n++
+            }
+        }
+        return if (n == 0) "مفيش مفاتيح مفتوحة" else "اتطبق $n مفتاح"
+    }
+
+    private fun toggleInner(c: Context, id: String, on: Boolean): String {
         try {
             if (!Sh.granted()) return "محتاج Shizuku"
             when (id) {

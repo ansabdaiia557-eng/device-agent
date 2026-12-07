@@ -566,17 +566,20 @@ internal fun MainActivity.screenGame(): View {
         rebuild()
     }, lpTop(c))
 
-    body.addView(Ui.section(c, "المفاتيح اللي في البابل"))
-    val picker = Ui.card(c)
-    Booster.rows().filter { it.ready && it.kind == Booster.KIND_SWITCH }.forEach { r ->
-        picker.addView(Ui.switchRow(c, r.label, r.hint, Booster.bubbleIds(act).contains(r.id)) { on ->
-            val l = Booster.bubbleIds(act).toMutableList()
-            if (on) { if (!l.contains(r.id)) l.add(r.id) } else l.remove(r.id)
-            Booster.setBubbleIds(act, l)
-            toast(if (on) "اتضاف للبابل: " + r.label else "اتشال من البابل: " + r.label)
-        })
-    }
-    body.addView(picker, lpTop(c, 2))
+    body.addView(Ui.row(c, "المفاتيح اللي في البابل", Booster.bubbleIds(act).size.toString() + " مختار") {
+        val ready = Booster.rows().filter { it.ready && it.kind == Booster.KIND_SWITCH }
+        val labels = ready.map { it.label }.toTypedArray()
+        val chosen = Booster.bubbleIds(act).toMutableList()
+        val checked = ready.map { chosen.contains(it.id) }.toBooleanArray()
+        AlertDialog.Builder(c).setTitle("اللي يظهر في البابل")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val id = ready[which].id
+                if (isChecked) { if (!chosen.contains(id)) chosen.add(id) } else chosen.remove(id)
+                Booster.setBubbleIds(act, chosen)
+            }
+            .setPositiveButton("تم") { _, _ -> rebuild() }
+            .show()
+    }, lpTop(c, 2))
 
     Booster.groups().forEach { g ->
         body.addView(Ui.section(c, g))
@@ -600,6 +603,10 @@ internal fun MainActivity.screenGame(): View {
         }
         body.addView(card, lpTop(c, 2))
     }
+    body.addView(Ui.row(c, "طبّق كل اللي مختاره", "ينفّذ كل مفتاح مفتوح عندك دلوقتي") {
+        toast(Booster.applyDesired(act))
+        rebuild()
+    }, lpTop(c, 6))
     body.addView(Ui.row(c, "Dolby Atmos — وضع Game", "أول ما تفتح، اختار Game") {
         toast(Booster.openDolby(act))
     }, lpTop(c, 6))

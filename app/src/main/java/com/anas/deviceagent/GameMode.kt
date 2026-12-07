@@ -103,7 +103,11 @@ object GameMode {
             c.sendBroadcast(Intent(ACTION).setPackage(c.packageName).putExtra("on", on).putExtra("pkg", pkg))
         } catch (e: Throwable) {}
         try {
-            if (on && Booster.isOn(c, "auto")) BoosterService.start(c) else if (!on) BoosterService.stop(c)
+            if (on && Booster.isOn(c, "auto")) {
+                BoosterService.start(c)
+                // His switches, applied before the match, off the main thread.
+                Thread { try { Booster.applyDesired(c) } catch (e: Throwable) {} }.start()
+            } else if (!on) BoosterService.stop(c)
         } catch (e: Throwable) {}
     }
 
