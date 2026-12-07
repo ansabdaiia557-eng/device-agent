@@ -29,7 +29,9 @@ internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     val bar = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(12), dp(14), dp(20), dp(8))
+        setPadding(dp(12), dp(14), dp(20), dp(14))
+        clipChildren = false
+        clipToPadding = false
     }
     val backBtn = Ui.txt(c, "‹", 26f, Ui.TEXT).apply {
         gravity = Gravity.CENTER
@@ -43,7 +45,16 @@ internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     texts.addView(Ui.txt(c, title, 24f, Ui.TEXT, true))
     if (!sub.isNullOrEmpty()) {
         texts.addView(Ui.space(c, 2))
-        texts.addView(Ui.txt(c, sub, 12.5f, Ui.DIM))
+        // A wrapped subtitle used to lose its last line: the Arabic descenders sit
+        // below the line box when font padding is off, and the card under the bar
+        // covered them. Font padding back on, plus room under the last line.
+        val line = Ui.txt(c, sub, 12.5f, Ui.DIM).apply {
+            includeFontPadding = true
+            setLineSpacing(dp(3).toFloat(), 1f)
+            maxLines = 3
+            setPadding(0, 0, 0, dp(2))
+        }
+        texts.addView(line)
     }
     bar.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     return bar
