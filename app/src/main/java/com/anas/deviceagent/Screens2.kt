@@ -552,18 +552,60 @@ internal fun MainActivity.screenGame(): View {
     }
     body.addView(stops, lpTop(c, 2))
 
-    body.addView(Ui.section(c, "البوستر"))
-    body.addView(Ui.row(c, "بوستر داخل اللعبة",
-        if (BoosterService.running) "شغال — البابل على جنب الشاشة" else "مقفول") {
-        if (BoosterService.running) BoosterService.stop(this) else BoosterService.start(this)
-        toast(if (BoosterService.running) "البوستر شغال" else "البوستر اتقفل")
+    val act = this
+    body.addView(Ui.section(c, "البابل"))
+    body.addView(Ui.switchRow(c, "البابل على الشاشة", "دايرة صغيرة على جنب الشاشة وقت اللعب", Booster.bubbleOn(act)) { v ->
+        Booster.setBubbleOn(act, v)
+        if (v) BoosterService.start(act) else BoosterService.stop(act)
+        toast(if (v) "البابل ظاهر" else "البابل اتقفل")
         rebuild()
     }, lpTop(c, 2))
-    body.addView(Ui.row(c, "يفتح لوحده مع اللعبة",
-        if (Booster.isOn(this, "auto")) "شغال" else "مقفول") {
-        val on = !Booster.isOn(this, "auto")
-        prefs.edit().putBoolean("booster_auto", on).apply()
-        toast(if (on) "هيفتح لوحده" else "مش هيفتح لوحده")
+    body.addView(Ui.switchRow(c, "يفتح لوحده مع اللعبة", "أول ما لعبة من الليستة تفتح", Booster.isOn(act, "auto")) { v ->
+        prefs.edit().putBoolean("booster_auto", v).apply()
+        toast(if (v) "هيفتح لوحده" else "مش هيفتح لوحده")
+        rebuild()
+    }, lpTop(c))
+
+    body.addView(Ui.section(c, "المفاتيح اللي في البابل"))
+    val picker = Ui.card(c)
+    Booster.rows().filter { it.ready && it.kind == Booster.KIND_SWITCH }.forEach { r ->
+        picker.addView(Ui.switchRow(c, r.label, r.hint, Booster.bubbleIds(act).contains(r.id)) { on ->
+            val l = Booster.bubbleIds(act).toMutableList()
+            if (on) { if (!l.contains(r.id)) l.add(r.id) } else l.remove(r.id)
+            Booster.setBubbleIds(act, l)
+            toast(if (on) "اتضاف للبابل: " + r.label else "اتشال من البابل: " + r.label)
+        })
+    }
+    body.addView(picker, lpTop(c, 2))
+
+    Booster.groups().forEach { g ->
+        body.addView(Ui.section(c, g))
+        val card = Ui.card(c)
+        Booster.rows().filter { it.group == g }.forEach { r ->
+            when {
+                !r.ready -> card.addView(Ui.row(c, r.label, "لسه — النسخة الجاية"))
+                r.kind == Booster.KIND_CYCLE -> card.addView(Ui.row(c, r.label, Booster.cycleLabel(act, r.id)) {
+                    Booster.cycle(act, r.id)
+                    rebuild()
+                })
+                r.kind == Booster.KIND_READ -> card.addView(Ui.row(c, r.label,
+                    if (r.id == "counter") Booster.readHz() else if (Booster.isOn(act, "ping")) "شغال" else "مقفول") {
+                    if (r.id == "ping") { Booster.toggle(act, "ping", !Booster.isOn(act, "ping")); rebuild() }
+                })
+                else -> card.addView(Ui.switchRow(c, r.label, r.hint, Booster.isOn(act, r.id)) { on ->
+                    toast(Booster.toggle(act, r.id, on))
+                    rebuild()
+                })
+            }
+        }
+        body.addView(card, lpTop(c, 2))
+    }
+    body.addView(Ui.row(c, "Dolby Atmos — وضع Game", "أول ما تفتح، اختار Game") {
+        toast(Booster.openDolby(act))
+    }, lpTop(c, 6))
+    body.addView(Ui.row(c, "إيقاف الكل", "يرجّع كل حاجة زي ما كانت") {
+        Booster.allOff(act)
+        toast("كل حاجة رجعت زي ما كانت")
         rebuild()
     }, lpTop(c))
 

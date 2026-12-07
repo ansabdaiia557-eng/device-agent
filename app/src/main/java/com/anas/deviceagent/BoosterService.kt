@@ -116,6 +116,7 @@ class BoosterService : Service() {
 
     private fun showBubble() {
         if (bubble != null) return
+        if (!Booster.bubbleOn(this)) return
         val size = dp(bubbleDp())
         val v = FrameLayout(this).apply {
             background = GradientDrawable().apply {
@@ -205,15 +206,17 @@ class BoosterService : Service() {
 
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        Booster.groups().forEach { g ->
+        val quick = Booster.quickRows(this)
+        if (quick.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = g
-                textSize = 11f
-                typeface = Ui.tf(this@BoosterService, true)
-                setTextColor(0x66FFFFFF)
-                setPadding(0, dp(12), 0, dp(5))
+                text = "مفيش مفاتيح مختارة. اختار اللي يظهر هنا من التطبيق."
+                textSize = 12f
+                typeface = Ui.tf(this@BoosterService, false)
+                setTextColor(0x99FFFFFF.toInt())
+                setPadding(0, dp(14), 0, dp(6))
             })
-            Booster.rows().filter { it.group == g }.forEach { row -> list.addView(rowView(row)) }
+        } else {
+            quick.forEach { row -> list.addView(rowView(row)) }
         }
         scroll.addView(list)
         sheet.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -232,6 +235,36 @@ class BoosterService : Service() {
         }
         sheet.addView(spark!!)
 
+        val allSettings = TextView(this).apply {
+            text = "كل الإعدادات"
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            typeface = Ui.tf(this@BoosterService, true)
+            setTextColor(0xCCFFFFFF.toInt())
+            setPadding(0, dp(9), 0, dp(9))
+            setOnClickListener {
+                hidePanel()
+                try {
+                    startActivity(Intent(this@BoosterService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", "game"))
+                } catch (e: Throwable) {}
+            }
+        }
+        sheet.addView(allSettings)
+        val dolby = TextView(this).apply {
+            text = "Dolby Atmos — وضع Game"
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            typeface = Ui.tf(this@BoosterService, true)
+            setTextColor(accent())
+            setPadding(0, dp(6), 0, dp(9))
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Booster.openDolby(this@BoosterService)))
+                } catch (e: Throwable) {}
+            }
+        }
+        sheet.addView(dolby)
         val offAll = TextView(this).apply {
             text = "إيقاف الكل"
             textSize = 14f
@@ -307,16 +340,16 @@ class BoosterService : Service() {
             }
             Booster.KIND_CYCLE -> {
                 val v = TextView(this).apply {
-                    text = cycleLabel(r.id)
+                    text = Booster.cycleLabel(this@BoosterService, r.id)
                     textSize = 12f
                     setTextColor(accent())
                     typeface = Ui.tf(this@BoosterService, true)
                     setPadding(dp(8), dp(4), dp(8), dp(4))
                     background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setStroke(dp(1), accent()) }
                     setOnClickListener {
-                        cycle(r.id)
-                        text = cycleLabel(r.id)
-                        hidePanel(); showPanel()
+                        Booster.cycle(this@BoosterService, r.id)
+                        text = Booster.cycleLabel(this@BoosterService, r.id)
+                        if (r.id == "bsize") { removeBubble(); showBubble() }
                     }
                 }
                 row.addView(v)
@@ -333,24 +366,6 @@ class BoosterService : Service() {
             }
         }
         return row
-    }
-
-    private fun cycleLabel(id: String): String = when (id) {
-        "accent" -> listOf("بنفسجي", "أخضر", "برتقالي", "أزرق", "وردي")[Booster.accent(this).coerceIn(0, 4)]
-        "alpha" -> listOf("خفيف", "متوسط", "غامق")[Booster.alpha(this).coerceIn(0, 2)]
-        else -> listOf("صغير", "متوسط", "كبير")[Booster.bubbleSize(this).coerceIn(0, 2)]
-    }
-
-    private fun cycle(id: String) {
-        val p = getSharedPreferences("prefs", Context.MODE_PRIVATE)
-        when (id) {
-            "accent" -> p.edit().putInt(Booster.KEY_ACCENT, (Booster.accent(this) + 1) % 5).apply()
-            "alpha" -> p.edit().putInt(Booster.KEY_ALPHA, (Booster.alpha(this) + 1) % 3).apply()
-            "bsize" -> {
-                p.edit().putInt(Booster.KEY_SIZE, (Booster.bubbleSize(this) + 1) % 3).apply()
-                removeBubble(); showBubble()
-            }
-        }
     }
 
     private fun withAlpha(color: Int, level: Int): Int {

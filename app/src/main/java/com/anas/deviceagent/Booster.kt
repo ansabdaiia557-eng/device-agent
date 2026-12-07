@@ -19,6 +19,11 @@ object Booster {
     const val KEY_SIZE = "booster_size"
     const val KEY_FREEZE = "booster_freeze"
     const val KEY_NET = "booster_net"
+    const val KEY_BUBBLE_ON = "booster_bubble_on"
+    const val KEY_BUBBLE_IDS = "booster_bubble_ids"
+
+    /** What the bubble shows until he picks his own: the four he reaches for in a match. */
+    val DEFAULT_BUBBLE = listOf("mute", "anim", "freeze", "net")
 
     /** The apps he picked to freeze. */
     val DEFAULT_FREEZE = listOf(
@@ -68,6 +73,64 @@ object Booster {
     fun accent(c: Context): Int = try { p(c).getInt(KEY_ACCENT, 0) } catch (e: Throwable) { 0 }
     fun alpha(c: Context): Int = try { p(c).getInt(KEY_ALPHA, 1) } catch (e: Throwable) { 1 }
     fun bubbleSize(c: Context): Int = try { p(c).getInt(KEY_SIZE, 1) } catch (e: Throwable) { 1 }
+
+    fun bubbleOn(c: Context): Boolean = try { p(c).getBoolean(KEY_BUBBLE_ON, true) } catch (e: Throwable) { true }
+
+    fun setBubbleOn(c: Context, on: Boolean) { p(c).edit().putBoolean(KEY_BUBBLE_ON, on).apply() }
+
+    fun bubbleIds(c: Context): List<String> {
+        val s = p(c).getString(KEY_BUBBLE_IDS, null) ?: return DEFAULT_BUBBLE
+        val l = s.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return l.filter { id -> rows().any { it.id == id } }
+    }
+
+    fun setBubbleIds(c: Context, l: List<String>) {
+        p(c).edit().putString(KEY_BUBBLE_IDS, l.distinct().joinToString(",")).apply()
+    }
+
+    /** The rows the bubble carries, in the order he put them. */
+    fun quickRows(c: Context): List<Row> = bubbleIds(c).mapNotNull { id -> rows().firstOrNull { it.id == id } }
+
+    /** Straight to Dolby Atmos, where his Game scene lives. */
+    fun openDolby(c: Context): String {
+        val cands = listOf(
+            "com.dolby.daxappUI2" to "com.dolby.daxappUI2.MainActivity",
+            "com.dolby.daxappUI" to "com.dolby.daxappUI.MainActivity",
+            "com.oplus.dolby" to "com.oplus.dolby.ui.MainActivity",
+            "com.dolby" to "com.dolby.MainActivity"
+        )
+        for ((pkg, cls) in cands) {
+            try {
+                val i = android.content.Intent().setComponent(android.content.ComponentName(pkg, cls))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (c.packageManager.resolveActivity(i, 0) != null) { c.startActivity(i); return "ok: فتحت الدولبي" }
+            } catch (e: Throwable) {}
+        }
+        try {
+            val i = android.content.Intent(android.content.Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$SoundSettingsActivity")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (c.packageManager.resolveActivity(i, 0) != null) { c.startActivity(i); return "ok: فتحت إعدادات الصوت — الدولبي جوّاها" }
+        } catch (e: Throwable) {}
+        return try {
+            c.startActivity(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            "ok: فتحت إعدادات الصوت — الدولبي جوّاها"
+        } catch (e: Throwable) { "fail: مقدرتش أفتح إعدادات الصوت" }
+    }
+
+    fun cycleLabel(c: Context, id: String): String = when (id) {
+        "accent" -> listOf("بنفسجي", "أخضر", "برتقالي", "أزرق", "وردي")[accent(c).coerceIn(0, 4)]
+        "alpha" -> listOf("خفيف", "متوسط", "غامق")[alpha(c).coerceIn(0, 2)]
+        else -> listOf("صغير", "متوسط", "كبير")[bubbleSize(c).coerceIn(0, 2)]
+    }
+
+    fun cycle(c: Context, id: String) {
+        when (id) {
+            "accent" -> p(c).edit().putInt(KEY_ACCENT, (accent(c) + 1) % 5).apply()
+            "alpha" -> p(c).edit().putInt(KEY_ALPHA, (alpha(c) + 1) % 3).apply()
+            "bsize" -> p(c).edit().putInt(KEY_SIZE, (bubbleSize(c) + 1) % 3).apply()
+        }
+    }
 
     fun freezeList(c: Context): ArrayList<String> {
         val s = p(c).getString(KEY_FREEZE, null) ?: return ArrayList(DEFAULT_FREEZE)
