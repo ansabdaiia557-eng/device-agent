@@ -1,6 +1,7 @@
 package com.anas.deviceagent
 
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.text.Editable
 import android.text.InputType
@@ -10,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
@@ -584,23 +586,7 @@ internal fun MainActivity.screenGame(): View {
     Booster.groups().forEach { g ->
         body.addView(Ui.section(c, g))
         val card = Ui.card(c)
-        Booster.rows().filter { it.group == g }.forEach { r ->
-            when {
-                !r.ready -> card.addView(Ui.row(c, r.label, "لسه — النسخة الجاية"))
-                r.kind == Booster.KIND_CYCLE -> card.addView(Ui.row(c, r.label, Booster.cycleLabel(act, r.id)) {
-                    Booster.cycle(act, r.id)
-                    rebuild()
-                })
-                r.kind == Booster.KIND_READ -> card.addView(Ui.row(c, r.label,
-                    if (r.id == "counter") Booster.readHz() else if (Booster.isOn(act, "ping")) "شغال" else "مقفول") {
-                    if (r.id == "ping") { Booster.toggle(act, "ping", !Booster.isOn(act, "ping")); rebuild() }
-                })
-                else -> card.addView(Ui.switchRow(c, r.label, r.hint, Booster.isOn(act, r.id)) { on ->
-                    toast(Booster.toggle(act, r.id, on))
-                    rebuild()
-                })
-            }
-        }
+        Booster.rows().filter { it.group == g }.forEach { r -> card.addView(boosterRow(c, r)) }
         body.addView(card, lpTop(c, 2))
     }
     body.addView(Ui.row(c, "شغّل كل حاجة", "يفتح كل المفاتيح مرة واحدة") {
@@ -656,4 +642,63 @@ internal fun MainActivity.screenGame(): View {
     }, lpTop(c))
     body.addView(Ui.space(c, 18))
     return root
+}
+
+/** One booster row: label, a short line under it, an info mark, and its control. */
+internal fun MainActivity.boosterRow(c: Context, r: Booster.Row): View {
+    val row = LinearLayout(c).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(10), dp(12), dp(10))
+    }
+    val texts = Ui.col(c)
+    texts.addView(Ui.txt(c, r.label, 15f, if (r.ready) Ui.TEXT else Ui.DIM, true))
+    val sub = if (r.why != null) r.why else r.hint
+    if (!sub.isNullOrEmpty()) {
+        texts.addView(Ui.space(c, 3))
+        texts.addView(Ui.txt(c, sub, 11.5f, Ui.DIM))
+    }
+    row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+    val mark = Ui.txt(c, "!", 11.5f, Ui.DIM, true).apply {
+        gravity = Gravity.CENTER
+        Ui.surface(this, c, 999f, Ui.A_CARD, Ui.A_STROKE)
+        isClickable = true
+        setOnClickListener {
+            AlertDialog.Builder(c).setTitle(r.label)
+                .setMessage(if (r.info.isNotEmpty()) r.info else (r.hint ?: r.label))
+                .setPositiveButton("تمام", null).show()
+        }
+    }
+    row.addView(mark, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) })
+
+    when {
+        !r.ready -> {}
+        r.kind == Booster.KIND_CYCLE -> row.addView(Ui.txt(c, Booster.cycleLabel(c, r.id), 12f, Ui.GREEN, true).apply {
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            Ui.surface(this, c, 12f, Ui.A_CARD, Ui.A_STROKE)
+            isClickable = true
+            setOnClickListener { Booster.cycle(c, r.id); rebuild() }
+        })
+        r.kind == Booster.KIND_READ -> row.addView(Ui.txt(c, when (r.id) {
+            "counter" -> Booster.readHz()
+            "ping" -> if (Booster.isOn(c, "ping")) "شغال" else "مقفول"
+            "gamemode_check" -> if (GameMode.active) "اللعبة في المقدمة" else "مفيش لعبة"
+            else -> "—"
+        }, 12f, Ui.DIM))
+        r.kind == Booster.KIND_ACTION -> row.addView(Ui.txt(c, "نفّذ", 12f, Ui.TEXT, true).apply {
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            Ui.surface(this, c, 12f, Ui.A_CARD, Ui.A_STROKE)
+            isClickable = true
+            setOnClickListener { toast(Booster.action(c, r.id)); rebuild() }
+        })
+        else -> {
+            val sw = Switch(c).apply {
+                isChecked = Booster.isOn(c, r.id)
+                setOnCheckedChangeListener { _, on -> toast(Booster.toggle(c, r.id, on)); rebuild() }
+            }
+            row.addView(sw)
+        }
+    }
+    return row
 }
