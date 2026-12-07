@@ -85,7 +85,7 @@ class BoosterService : Service() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             if (android.os.Build.VERSION.SDK_INT >= 26)
-                nm.createNotificationChannel(android.app.NotificationChannel("booster", "Game booster", android.app.NotificationManager.IMPORTANCE_MIN))
+                nm.createNotificationChannel(android.app.NotificationChannel("booster", "بوستر الألعاب", android.app.NotificationManager.IMPORTANCE_MIN))
             val n: Notification = android.app.Notification.Builder(this, "booster")
                 .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("البوستر شغال").setOngoing(true).build()
             startForeground(78, n)
@@ -252,7 +252,7 @@ class BoosterService : Service() {
         }
         sheet.addView(allSettings)
         val dolby = TextView(this).apply {
-            text = "Dolby Atmos — وضع Game"
+            text = "دولبي أتوموس — وضع Game"
             textSize = 12.5f
             gravity = Gravity.CENTER
             typeface = Ui.tf(this@BoosterService, true)

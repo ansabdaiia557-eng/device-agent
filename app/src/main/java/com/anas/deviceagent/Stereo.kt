@@ -83,14 +83,14 @@ class StereoService : Service() {
         if (intent == null || intent.action == "stop") { stopSelf(); return START_NOT_STICKY }
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("stereo", "Stereo wallpaper", NotificationManager.IMPORTANCE_MIN))
+            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("stereo", "ستيريو الخلفية", NotificationManager.IMPORTANCE_MIN))
             val stop = android.app.PendingIntent.getService(this, 1, Intent(this, StereoService::class.java).setAction("stop"), android.app.PendingIntent.FLAG_IMMUTABLE)
             val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "stereo") else Notification.Builder(this))
                 .setContentTitle("Device Agent: ستيريو الخلفية شغال")
                 .setContentText("دوس للإيقاف")
                 .setSmallIcon(android.R.drawable.ic_media_play).setContentIntent(stop).build()
             if (Build.VERSION.SDK_INT >= 29) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(7, n)
-            if (Build.VERSION.SDK_INT < 29) { StereoState.error = "needs Android 10+"; stopSelf(); return START_NOT_STICKY }
+            if (Build.VERSION.SDK_INT < 29) { StereoState.error = "محتاج أندرويد 10 أو أحدث"; stopSelf(); return START_NOT_STICKY }
             val data = intent.getParcelableExtra<Intent>("data")
             val code = intent.getIntExtra("code", 0)
             val m = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager

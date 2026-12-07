@@ -202,7 +202,7 @@ internal fun MainActivity.screenChat(): View {
 internal fun MainActivity.screenTerminal(): View {
     val c = this
     val root = pageRoot()
-    root.addView(subBar("Terminal", "أوامر شل مباشرة على الجهاز، بنفس صلاحية Shizuku"))
+    root.addView(subBar("التيرمنال", "أوامر شل مباشرة على الجهاز، بنفس صلاحية Shizuku · Terminal"))
 
     val quick = HorizontalScrollView(c).apply {
         isHorizontalScrollBarEnabled = false
@@ -212,7 +212,7 @@ internal fun MainActivity.screenTerminal(): View {
     listOf(
         "بطارية" to "dumpsys battery",
         "ذاكرة" to "cat /proc/meminfo",
-        "CPU" to "top -b -n 1",
+        "المعالج" to "top -b -n 1",
         "تخزين" to "df",
         "تطبيقات" to "pm list packages -3"
     ).forEach { (label, cmd) ->

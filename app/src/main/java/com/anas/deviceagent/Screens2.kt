@@ -146,7 +146,7 @@ internal fun MainActivity.screenProvider(): View {
     }
     card.addView(Ui.space(c, 12))
 
-    val baseField = Ui.field(c, "Base URL", prefs.getString("base2", "") ?: "")
+    val baseField = Ui.field(c, "عنوان المزود (Base URL)", prefs.getString("base2", "") ?: "")
     val keyField = Ui.field(c, "مفتاح API", key2, secret = true)
     card.addView(baseField, Ui.lpFull(c))
     card.addView(Ui.space(c, 8))
@@ -290,8 +290,8 @@ internal fun MainActivity.screenProvider(): View {
     // ------------------------------------------------ the backup provider
     body.addView(Ui.section(c, "المزوّد الاحتياطي"))
     val alt = Ui.card(c, 16)
-    val base3 = Ui.field(c, "Base URL (اختياري)", prefs.getString("base3", "") ?: "")
-    val model3 = Ui.field(c, "Model", prefs.getString("model3", "") ?: "")
+    val base3 = Ui.field(c, "عنوان المزود — اختياري (Base URL)", prefs.getString("base3", "") ?: "")
+    val model3 = Ui.field(c, "الموديل (Model)", prefs.getString("model3", "") ?: "")
     val key3 = Ui.field(c, "مفتاح API", prefs.getString("key3", "") ?: "", secret = true)
     alt.addView(base3, Ui.lpFull(c)); alt.addView(Ui.space(c, 8))
     alt.addView(model3, Ui.lpFull(c)); alt.addView(Ui.space(c, 8))
@@ -373,7 +373,7 @@ internal fun MainActivity.screenLock(): View {
 internal fun MainActivity.screenAod(): View {
     val c = this
     val root = pageRoot()
-    root.addView(subBar("Always-On", "الشاشة السودا اللي بتفضل شغالة وهي مقفولة"))
+    root.addView(subBar("الشاشة الدائمة", "الشاشة السودا اللي بتفضل شغالة وهي مقفولة · Always-On"))
     val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
     val body = body()
     scroll.addView(body)
@@ -460,14 +460,14 @@ internal fun MainActivity.screenSettings(): View {
         if (n == 0) "مفيش امتحانات" else "$n امتحان"
     }) { go("exams") }, lpTop(c))
     body.addView(Ui.row(c, "الإشعارات", "الإشعارات العائمة وعدم الإزعاج") { go("notif") }, lpTop(c))
-    body.addView(Ui.row(c, "Terminal", "أوامر شل على الجهاز") { go("terminal") }, lpTop(c))
+    body.addView(Ui.row(c, "التيرمنال", "أوامر شل على الجهاز · Terminal") { go("terminal") }, lpTop(c))
     body.addView(Ui.row(c, "الخلفية", "المشهد: " + (MusicState.mode.ifBlank { "—" })) { go("wallpaper") }, lpTop(c))
 
     body.addView(Ui.section(c, "شاشة القفل"))
     body.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c, 2))
     body.addView(Ui.row(c, "الكبسولة", "اللي بيتعرض تحت الساعة") { go("capsule") }, lpTop(c))
     body.addView(Ui.row(c, "الصورة", UserPhoto.state(this)) { go("photo") }, lpTop(c))
-    body.addView(Ui.row(c, "Always-On", if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") { go("aod") }, lpTop(c))
+    body.addView(Ui.row(c, "الشاشة الدائمة", (if (prefs.getBoolean("aod_on", true)) "مفعّلة" else "مقفولة") + " · Always-On") { go("aod") }, lpTop(c))
     body.addView(Ui.row(c, "وقت النوم", sleepRange()) { go("sleep") }, lpTop(c))
 
     body.addView(Ui.section(c, "عن التطبيق"))
@@ -607,7 +607,7 @@ internal fun MainActivity.screenGame(): View {
         toast(Booster.applyDesired(act))
         rebuild()
     }, lpTop(c, 6))
-    body.addView(Ui.row(c, "Dolby Atmos — وضع Game", "أول ما تفتح، اختار Game") {
+    body.addView(Ui.row(c, "دولبي أتوموس — وضع Game", "Dolby Atmos · أول ما تفتح، اختار Game") {
         toast(Booster.openDolby(act))
     }, lpTop(c, 6))
     body.addView(Ui.row(c, "إيقاف الكل", "يرجّع كل حاجة زي ما كانت") {
