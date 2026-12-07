@@ -44,13 +44,13 @@ object Booster {
         Row("freeze", "تجميد التطبيقات", "اللي اخترته يتقفل وقت الماتش", "تسريع", true),
         Row("net", "قطع النت عن التطبيقات", "نت في الخلفية بس — اللعبة مش بتتأثر", "تسريع", true),
         Row("bgfreeze", "تجميد الخلفية", "منع التشغيل في الخلفية · Background Freeze", "تسريع", true),
-        Row("memory", "حجز الذاكرة", "Memory Reserve · لسه — النسخة الجاية", "تسريع", false),
-        Row("stutter", "حماية من التقطيع", "Stutter Guard · لسه — النسخة الجاية", "تسريع", false),
+        Row("memory", "حجز الذاكرة", "Memory Reserve · يفضّي ذاكرة التطبيقات في الخلفية", "تسريع", true),
+        Row("stutter", "حماية من التقطيع", "Stutter Guard · وضع الأداء في أندرويد للعبة", "تسريع", true),
         Row("mute", "كتم صوت اللعبة", "الصوت بس — الدولبي وإعداداته زي ما هي", "الصوت", true),
         Row("audio_steps", "خطوات صوت أوضح", "لسه — النسخة الجاية", "الصوت", false),
         Row("ping", "رسم البينج", "البينج مع الوقت، مش رقم بس", "ثبات وشبكة", true, KIND_READ),
-        Row("popups", "منع الإشعارات المنبثقة", "No Pop-ups in Game · لسه — النسخة الجاية", "ثبات وشبكة", false),
-        Row("bt", "بلوتوث بدون تأخير", "Bluetooth No Delay · لسه — النسخة الجاية", "ثبات وشبكة", false),
+        Row("popups", "منع الإشعارات المنبثقة", "No Pop-ups in Game · الإشعارات الطايرة بس", "ثبات وشبكة", true),
+        Row("bt", "بلوتوث بدون تأخير", "Bluetooth No Delay · محتاج روت — أندرويد مش بيسمح بتغيير كوديك البلوتوث من تطبيق", "ثبات وشبكة", false),
         Row("auto", "يفتح لوحده مع اللعبة", "البابل يظهر أول ما PUBG تفتح", "شكل البوستر", true),
         Row("record", "تسجيل آخر ٣٠ ثانية", "لسه — محتاج موافقة تصوير الشاشة", "شكل البوستر", false),
         Row("accent", "اللون", null, "شكل البوستر", true, KIND_CYCLE),
@@ -62,24 +62,33 @@ object Booster {
 
     private fun p(c: Context): SharedPreferences = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
 
+    /** A key that once held a Boolean must never crash a String read: drop it and go on. */
+    private fun sPref(c: Context, k: String, d: String?): String? =
+        try { p(c).getString(k, d) } catch (e: Throwable) { p(c).edit().remove(k).apply(); d }
+
+    private fun iPref(c: Context, k: String, d: Int): Int =
+        try { p(c).getInt(k, d) } catch (e: Throwable) { p(c).edit().remove(k).apply(); d }
+
+    private fun bPref(c: Context, k: String, d: Boolean): Boolean =
+        try { p(c).getBoolean(k, d) } catch (e: Throwable) { p(c).edit().remove(k).apply(); d }
+
+    /** The on/off state has its own key space: it must never land on a list or an int. */
+    fun stateKey(id: String): String = "booster_state_" + id
+
     fun isOn(c: Context, id: String): Boolean = try {
-        when (id) {
-            "auto" -> p(c).getBoolean(KEY_AUTO, true)
-            "counter", "ping" -> p(c).getBoolean("booster_" + id, false)
-            else -> p(c).getBoolean("booster_" + id, false)
-        }
+        if (id == "auto") bPref(c, KEY_AUTO, true) else bPref(c, stateKey(id), false)
     } catch (e: Throwable) { false }
 
-    fun accent(c: Context): Int = try { p(c).getInt(KEY_ACCENT, 0) } catch (e: Throwable) { 0 }
-    fun alpha(c: Context): Int = try { p(c).getInt(KEY_ALPHA, 1) } catch (e: Throwable) { 1 }
-    fun bubbleSize(c: Context): Int = try { p(c).getInt(KEY_SIZE, 1) } catch (e: Throwable) { 1 }
+    fun accent(c: Context): Int = iPref(c, KEY_ACCENT, 0)
+    fun alpha(c: Context): Int = iPref(c, KEY_ALPHA, 1)
+    fun bubbleSize(c: Context): Int = iPref(c, KEY_SIZE, 1)
 
-    fun bubbleOn(c: Context): Boolean = try { p(c).getBoolean(KEY_BUBBLE_ON, true) } catch (e: Throwable) { true }
+    fun bubbleOn(c: Context): Boolean = bPref(c, KEY_BUBBLE_ON, true)
 
     fun setBubbleOn(c: Context, on: Boolean) { p(c).edit().putBoolean(KEY_BUBBLE_ON, on).apply() }
 
     fun bubbleIds(c: Context): List<String> {
-        val s = p(c).getString(KEY_BUBBLE_IDS, null) ?: return DEFAULT_BUBBLE
+        val s = sPref(c, KEY_BUBBLE_IDS, null) ?: return DEFAULT_BUBBLE
         val l = s.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         return l.filter { id -> rows().any { it.id == id } }
     }
@@ -133,7 +142,7 @@ object Booster {
     }
 
     fun freezeList(c: Context): ArrayList<String> {
-        val s = p(c).getString(KEY_FREEZE, null) ?: return ArrayList(DEFAULT_FREEZE)
+        val s = sPref(c, KEY_FREEZE, null) ?: return ArrayList(DEFAULT_FREEZE)
         return ArrayList(s.split(",").map { it.trim() }.filter { it.isNotEmpty() })
     }
 
@@ -155,7 +164,7 @@ object Booster {
     private fun taken(c: Context, id: String): String? {
         val j = saved(c)
         if (!j.has(id)) return null
-        val v = j.optString(id)
+        val v = try { j.get(id).toString() } catch (e: Throwable) { "" }
         j.remove(id); save(c, j)
         return v
     }
@@ -171,7 +180,7 @@ object Booster {
     fun toggle(c: Context, id: String, on: Boolean): String {
         val msg = toggleInner(c, id, on)
         if (!msg.startsWith("فشل") && !msg.startsWith("محتاج")) {
-            p(c).edit().putBoolean("booster_$id", on).apply()
+            p(c).edit().putBoolean(stateKey(id), on).apply()
         }
         return msg
     }
@@ -186,7 +195,22 @@ object Booster {
                 if (!m.startsWith("فشل") && !m.startsWith("محتاج")) n++
             }
         }
+        // The ping line lives in the bubble, so the reading has to start with the game.
+        if (isOn(c, "ping")) { try { BoosterService.start(c) } catch (e: Throwable) {}; n++ }
         return if (n == 0) "مفيش مفاتيح مفتوحة" else "اتطبق $n مفتاح"
+    }
+
+    /** Everything on, in one tap. */
+    fun allOn(c: Context): String {
+        if (!Sh.granted()) return "محتاج Shizuku"
+        var n = 0
+        rows().filter { it.ready && it.kind == KIND_SWITCH && it.id != "auto" }.forEach { r ->
+            val m = toggle(c, r.id, true)
+            if (!m.startsWith("فشل") && !m.startsWith("محتاج")) n++
+        }
+        listOf("counter", "ping").forEach { p(c).edit().putBoolean(stateKey(it), true).apply() }
+        try { BoosterService.start(c) } catch (e: Throwable) {}
+        return "اتفتح $n مفتاح"
     }
 
     private fun toggleInner(c: Context, id: String, on: Boolean): String {
@@ -268,6 +292,31 @@ object Booster {
                         return "الخلفية رجعت"
                     }
                 }
+                "memory" -> {
+                    if (!on) return "مفيش حاجة ترجع — الذاكرة بتترجع لوحدها"
+                    val list = freezeList(c)
+                    if (list.isEmpty()) return "مفيش تطبيقات مختارة"
+                    list.forEach { pkg -> Sh.exec(listOf("am", "send-trim-memory", pkg, "RUNNING_LOW")) }
+                    return "فضّيت ذاكرة ${list.size} تطبيق"
+                }
+                "stutter" -> {
+                    val games = GameMode.list(c)
+                    if (games.isEmpty()) return "مفيش ألعاب في الليستة"
+                    val mode = if (on) "performance" else "standard"
+                    games.forEach { pkg -> Sh.exec(listOf("cmd", "game", "set", "--mode", mode, "--user", "current", pkg)) }
+                    return if (on) "وضع الأداء لـ${games.size} لعبة" else "رجعت للوضع العادي"
+                }
+                "popups" -> {
+                    if (on) {
+                        keep(c, "popups", Sh.exec(listOf("settings", "get", "global", "heads_up_notifications_enabled")).trim())
+                        Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", "0"))
+                        return "الإشعارات الطايرة اتقفلت"
+                    } else {
+                        val v = taken(c, "popups") ?: "1"
+                        Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", v.ifBlank { "1" }))
+                        return "الإشعارات الطايرة رجعت"
+                    }
+                }
                 "mute" -> {
                     val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                     val stream = android.media.AudioManager.STREAM_MUSIC
@@ -282,7 +331,7 @@ object Booster {
                     }
                 }
                 "counter", "ping", "auto" -> {
-                    p(c).edit().putBoolean("booster_$id", on).apply()
+                    p(c).edit().putBoolean(if (id == "auto") KEY_AUTO else stateKey(id), on).apply()
                     return if (on) "شغال" else "مقفول"
                 }
             }
@@ -315,8 +364,8 @@ object Booster {
             val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, mv.coerceAtLeast(1), 0)
         } catch (e: Throwable) {}
-        listOf("res80", "rot", "anim", "freeze", "net", "bgfreeze", "mute").forEach {
-            p(c).edit().putBoolean("booster_$it", false).apply()
+        listOf("res80", "rot", "anim", "freeze", "net", "bgfreeze", "mute", "memory", "stutter", "popups").forEach {
+            p(c).edit().putBoolean(stateKey(it), false).apply()
         }
     }
 

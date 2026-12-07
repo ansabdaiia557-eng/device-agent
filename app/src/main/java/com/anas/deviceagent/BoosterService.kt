@@ -55,6 +55,22 @@ class BoosterService : Service() {
     private fun accent() = accents[Booster.accent(this).coerceIn(0, accents.size - 1)]
     private fun bubbleDp() = intArrayOf(44, 52, 60)[Booster.bubbleSize(this).coerceIn(0, 2)]
 
+    private val samples = ArrayList<Int>()
+
+    private val pingTick = object : Runnable {
+        override fun run() {
+            try {
+                if (Booster.isOn(this@BoosterService, "ping")) {
+                    val v = Booster.pingOnce()
+                    samples.add(v)
+                    while (samples.size > 30) samples.removeAt(0)
+                    spark?.push(v)
+                }
+            } catch (e: Throwable) {}
+            h.postDelayed(this, 3000L)
+        }
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
             try {
@@ -94,6 +110,7 @@ class BoosterService : Service() {
             registerReceiver(gameRx, IntentFilter(GameMode.ACTION))
         } catch (e: Throwable) {}
         running = true
+        h.post(pingTick)
         showBubble()
     }
 
@@ -105,6 +122,7 @@ class BoosterService : Service() {
     override fun onDestroy() {
         running = false
         h.removeCallbacks(ticker)
+        h.removeCallbacks(pingTick)
         try { unregisterReceiver(gameRx) } catch (e: Throwable) {}
         hidePanel()
         removeBubble()
@@ -232,6 +250,7 @@ class BoosterService : Service() {
         sheet.addView(counter)
         spark = Spark(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34))
+            samples.toList().forEach { push(it) }
         }
         sheet.addView(spark!!)
 

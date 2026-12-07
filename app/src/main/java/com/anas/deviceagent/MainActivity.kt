@@ -199,11 +199,27 @@ class MainActivity : Activity() {
             .setInterpolator(DecelerateInterpolator()).start()
     }
 
-    /** Rebuild the screen in place (state changed), keeping the chat's scroll where it was. */
+    /** Rebuild the screen in place (state changed), keeping the scroll where it was. */
     internal fun rebuild() {
         if (screenKey == "chat") { refreshChat(); refreshComposer(); return }
         if (screenKey == "terminal") { refreshTerminalEmpty(); return }
+        val y = scrollY(host)
         render(false)
+        if (y > 0) host.post { setScrollY(host, y) }
+    }
+
+    private fun scrollY(v: View): Int {
+        if (v is ScrollView) return v.scrollY
+        if (v is ViewGroup) for (i in 0 until v.childCount) {
+            val y = scrollY(v.getChildAt(i))
+            if (y > 0) return y
+        }
+        return 0
+    }
+
+    private fun setScrollY(v: View, y: Int) {
+        if (v is ScrollView) { v.scrollTo(0, y); return }
+        if (v is ViewGroup) for (i in 0 until v.childCount) setScrollY(v.getChildAt(i), y)
     }
 
     internal fun go(k: String) {

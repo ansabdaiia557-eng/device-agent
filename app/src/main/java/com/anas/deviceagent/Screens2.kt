@@ -603,10 +603,14 @@ internal fun MainActivity.screenGame(): View {
         }
         body.addView(card, lpTop(c, 2))
     }
-    body.addView(Ui.row(c, "طبّق كل اللي مختاره", "ينفّذ كل مفتاح مفتوح عندك دلوقتي") {
-        toast(Booster.applyDesired(act))
+    body.addView(Ui.row(c, "شغّل كل حاجة", "يفتح كل المفاتيح مرة واحدة") {
+        toast(Booster.allOn(act))
         rebuild()
     }, lpTop(c, 6))
+    body.addView(Ui.row(c, "طبّق اللي مختاره دلوقتي", "ينفّذ كل مفتاح مفتوح عندك") {
+        toast(Booster.applyDesired(act))
+        rebuild()
+    }, lpTop(c))
     body.addView(Ui.row(c, "دولبي أتوموس — وضع Game", "Dolby Atmos · أول ما تفتح، اختار Game") {
         toast(Booster.openDolby(act))
     }, lpTop(c, 6))
