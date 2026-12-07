@@ -86,6 +86,7 @@ object Booster {
         Row("noprint", "قفل الطباعة", "خدمة الطباعة بتتعطل", "ثبات وشبكة", true, info = "بيعطّل خدمة الطباعة اللي بتشتغل في الخلفية، وترجع بزرار."),
         Row("gamemode_check", "حالة وضع اللعب", "النظام شايف اللعبة إزاي", "ثبات وشبكة", true, KIND_READ, info = "بيقرا من النظام وضع اللعبة الحالي (عادي/أداء)."),
         Row("gamespace", "افتح Game Space", "تطبيق الألعاب الأصلي", "ثبات وشبكة", true, KIND_ACTION, info = "بيفتح تطبيق الألعاب اللي جاي مع الموبايل."),
+        Row("doctor", "فحص الأوامر", "يشوف أوامر الشل شغالة ولا لأ ويوريك النتيجة", "ثبات وشبكة", true, KIND_ACTION, info = "بيجرب أوامر الشل الحقيقية ويرجعلك نتيجتها زي ما هي، عشان نعرف بالظبط إيه اللي شغال على موبايلك وإيه اللي لأ."),
         Row("void_ai", "VOID AI — افتح الوكيل", "اسأل الوكيل وانت في وضع الألعاب", "ثبات وشبكة", true, KIND_ACTION, info = "بيفتح المحادثة مع الوكيل من غير ما تسيب شاشة الألعاب."),
 
         // ---------------------------------------------------------------- شكل البوستر
@@ -235,12 +236,56 @@ object Booster {
      * Turns one switch on or off. Returns what happened, in one short line, for the
      * panel to show under the row.
      */
+    private val out = StringBuilder()
+
+    /** Runs one shell command and remembers what it said, so a silent no-op cannot pass as success. */
+    private fun run1(cmd: List<String>, t: Long = 20, m: Int = 400): String {
+        val r = try { Sh.exec(cmd, t, m) } catch (e: Throwable) { "exit=-1\n" + (e.message ?: "?") }
+        out.append(r).append('\n')
+        return r
+    }
+
+    private fun firstFailure(): String? {
+        val text = out.toString()
+        if (text.contains("timeout")) return "الأمر خد وقت طويل"
+        val bad = text.split('\n').any { it.startsWith("exit=") && !it.startsWith("exit=0") }
+        if (!bad) return null
+        return text.split('\n').firstOrNull { it.isNotBlank() && !it.startsWith("exit=") }?.take(120)
+            ?: "الأمر رجع خطأ"
+    }
+
+    /** Android 12 prints the bucket as a number; am only takes a name back. */
+    private fun bucketName(raw: String): String {
+        val n = Regex("(\\d+)\\s*$").find(raw.trim())?.groupValues?.get(1)?.toIntOrNull()
+        when (n) {
+            5 -> return "exempted"
+            10 -> return "active"
+            20 -> return "working_set"
+            30 -> return "frequent"
+            40 -> return "rare"
+            45 -> return "restricted"
+            50 -> return "never"
+        }
+        val w = Regex("([a-z_]+)").find(raw.lowercase())?.groupValues?.get(1)
+        return if (w in listOf("active", "working_set", "frequent", "rare", "restricted", "never", "exempted")) w!! else "active"
+    }
+
+    fun lastError(c: Context, id: String): String? = sPref(c, "booster_err_" + id, null)
+
     /**
      * His choice, kept. A switch that is on stays on across screens and restarts,
      * and this is what gets applied when a match starts.
      */
     fun toggle(c: Context, id: String, on: Boolean): String {
+        if (!Sh.granted()) return "محتاج Shizuku — افتح Shizuku واسمح للتطبيق"
+        out.setLength(0)
         val msg = toggleInner(c, id, on)
+        val bad = firstFailure()
+        if (bad != null) {
+            p(c).edit().putString("booster_err_" + id, bad).putBoolean(stateKey(id), false).apply()
+            return "فشل: " + bad
+        }
+        p(c).edit().remove("booster_err_" + id).apply()
         if (!msg.startsWith("فشل") && !msg.startsWith("محتاج")) {
             p(c).edit().putBoolean(stateKey(id), on).apply()
         }
@@ -253,7 +298,7 @@ object Booster {
         var n = 0
         rows().filter { it.ready && it.kind == KIND_SWITCH && it.id != "auto" }.forEach { r ->
             if (isOn(c, r.id)) {
-                val m = toggleInner(c, r.id, true)
+                val m = toggle(c, r.id, true)
                 if (!m.startsWith("فشل") && !m.startsWith("محتاج")) n++
             }
         }
@@ -281,40 +326,40 @@ object Booster {
             when (id) {
                 "res80" -> {
                     if (on) {
-                        val size = Sh.exec(listOf("wm", "size"))
+                        val size = run1(listOf("wm", "size"))
                         val m = Regex("(\\d+)x(\\d+)").find(size)
                         val w = m?.groupValues?.get(1)?.toIntOrNull() ?: 1080
                         val h = m?.groupValues?.get(2)?.toIntOrNull() ?: 2400
                         keep(c, "res80", "reset")
-                        Sh.exec(listOf("wm", "size", "${(w * 80) / 100}x${(h * 80) / 100}"))
+                        run1(listOf("wm", "size", "${(w * 80) / 100}x${(h * 80) / 100}"))
                         return "الدقة ${(w * 80) / 100}×${(h * 80) / 100}"
                     } else {
-                        Sh.exec(listOf("wm", "size", taken(c, "res80") ?: "reset"))
+                        run1(listOf("wm", "size", taken(c, "res80") ?: "reset"))
                         return "رجعت كاملة"
                     }
                 }
                 "rot" -> {
                     if (on) {
-                        keep(c, "rot", Sh.exec(listOf("settings", "get", "system", "accelerometer_rotation")).trim())
-                        Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", "0"))
+                        keep(c, "rot", run1(listOf("settings", "get", "system", "accelerometer_rotation")).trim())
+                        run1(listOf("settings", "put", "system", "accelerometer_rotation", "0"))
                         return "الدوران مقفول"
                     } else {
                         val v = taken(c, "rot") ?: "1"
-                        Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", v.ifBlank { "1" }))
+                        run1(listOf("settings", "put", "system", "accelerometer_rotation", v.ifBlank { "1" }))
                         return "الدوران رجع"
                     }
                 }
                 "anim" -> {
                     if (on) {
                         listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
-                            keep(c, "anim_$k", Sh.exec(listOf("settings", "get", "global", k)).trim())
-                            Sh.exec(listOf("settings", "put", "global", k, "0.5"))
+                            keep(c, "anim_$k", run1(listOf("settings", "get", "global", k)).trim())
+                            run1(listOf("settings", "put", "global", k, "0.5"))
                         }
                         return "الأنيميشن 0.5x"
                     } else {
                         listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
                             val v = taken(c, "anim_$k") ?: "1.0"
-                            Sh.exec(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
+                            run1(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
                         }
                         return "الأنيميشن رجع"
                     }
@@ -324,16 +369,15 @@ object Booster {
                     val list = if (key == "net") freezeList(c) else freezeList(c)
                     if (on) {
                         list.forEach { pkg ->
-                            val cur = Sh.exec(listOf("am", "get-standby-bucket", pkg)).trim()
-                            val bucket = Regex("bucket[:=]\\s*(\\w+)").find(cur)?.groupValues?.get(1) ?: cur.trim()
-                            keep(c, "${key}_$pkg", bucket)
-                            Sh.exec(listOf("am", "set-standby-bucket", pkg, "restricted"))
+                            val cur = run1(listOf("am", "get-standby-bucket", pkg)).trim()
+                            keep(c, "${key}_$pkg", bucketName(cur))
+                            run1(listOf("am", "set-standby-bucket", pkg, "restricted"))
                         }
                         return if (list.isEmpty()) "مفيش تطبيقات مختارة" else "${list.size} تطبيق اتقيدوا"
                     } else {
                         list.forEach { pkg ->
                             val v = taken(c, "${key}_$pkg") ?: "active"
-                            Sh.exec(listOf("am", "set-standby-bucket", pkg, v.ifBlank { "active" }))
+                            run1(listOf("am", "set-standby-bucket", pkg, v.ifBlank { "active" }))
                         }
                         return "رجعت زي ما كانت"
                     }
@@ -342,14 +386,14 @@ object Booster {
                     val list = freezeList(c)
                     if (on) {
                         list.forEach { pkg ->
-                            keep(c, "bg_$pkg", Sh.exec(listOf("cmd", "appops", "get", pkg, "RUN_IN_BACKGROUND")).trim())
-                            Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "ignore"))
+                            keep(c, "bg_$pkg", run1(listOf("cmd", "appops", "get", pkg, "RUN_IN_BACKGROUND")).trim())
+                            run1(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "ignore"))
                         }
                         return "منع الخلفية شغال"
                     } else {
                         list.forEach { pkg ->
                             taken(c, "bg_$pkg")
-                            Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
+                            run1(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
                         }
                         return "الخلفية رجعت"
                     }
@@ -359,24 +403,24 @@ object Booster {
                     val list = freezeList(c)
                     if (list.isEmpty()) return "مفيش تطبيقات مختارة"
                     val lvl = if (memMode(c) == 0) "RUNNING_LOW" else "RUNNING_CRITICAL"
-                    list.forEach { pkg -> Sh.exec(listOf("am", "send-trim-memory", pkg, lvl)) }
+                    list.forEach { pkg -> run1(listOf("am", "send-trim-memory", pkg, lvl)) }
                     return "فضّيت ذاكرة ${list.size} تطبيق"
                 }
                 "stutter" -> {
                     val games = GameMode.list(c)
                     if (games.isEmpty()) return "مفيش ألعاب في الليستة"
                     val mode = if (on) "performance" else "standard"
-                    games.forEach { pkg -> Sh.exec(listOf("cmd", "game", "set", "--mode", mode, "--user", "current", pkg)) }
+                    games.forEach { pkg -> run1(listOf("cmd", "game", "set", "--user", "current", "--mode", mode, pkg)) }
                     return if (on) "وضع الأداء لـ${games.size} لعبة" else "رجعت للوضع العادي"
                 }
                 "popups" -> {
                     if (on) {
-                        keep(c, "popups", Sh.exec(listOf("settings", "get", "global", "heads_up_notifications_enabled")).trim())
-                        Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", "0"))
+                        keep(c, "popups", run1(listOf("settings", "get", "global", "heads_up_notifications_enabled")).trim())
+                        run1(listOf("settings", "put", "global", "heads_up_notifications_enabled", "0"))
                         return "الإشعارات الطايرة اتقفلت"
                     } else {
                         val v = taken(c, "popups") ?: "1"
-                        Sh.exec(listOf("settings", "put", "global", "heads_up_notifications_enabled", v.ifBlank { "1" }))
+                        run1(listOf("settings", "put", "global", "heads_up_notifications_enabled", v.ifBlank { "1" }))
                         return "الإشعارات الطايرة رجعت"
                     }
                 }
@@ -395,7 +439,7 @@ object Booster {
                 }
                 "lockres" -> {
                     if (on) {
-                        val size = Sh.exec(listOf("wm", "size")).trim()
+                        val size = run1(listOf("wm", "size")).trim()
                         keep(c, "lockres", size)
                         return "المقاس محمي"
                     }
@@ -404,85 +448,85 @@ object Booster {
                 }
                 "stayon" -> {
                     if (on) {
-                        keep(c, "stayon", Sh.exec(listOf("settings", "get", "system", "screen_off_timeout")).trim())
-                        Sh.exec(listOf("settings", "put", "system", "screen_off_timeout", "2147483647"))
+                        keep(c, "stayon", run1(listOf("settings", "get", "system", "screen_off_timeout")).trim())
+                        run1(listOf("settings", "put", "system", "screen_off_timeout", "2147483647"))
                         return "الشاشة مش هتقفل"
                     }
                     val v = taken(c, "stayon") ?: "60000"
-                    Sh.exec(listOf("settings", "put", "system", "screen_off_timeout", v.ifBlank { "60000" }))
+                    run1(listOf("settings", "put", "system", "screen_off_timeout", v.ifBlank { "60000" }))
                     return "قفل الشاشة رجع"
                 }
                 "free_edges" -> {
                     if (on) {
-                        keep(c, "free_edges", Sh.exec(listOf("settings", "get", "secure", "navigation_mode")).trim())
-                        Sh.exec(listOf("settings", "put", "secure", "navigation_mode", "0"))
+                        keep(c, "free_edges", run1(listOf("settings", "get", "secure", "navigation_mode")).trim())
+                        run1(listOf("settings", "put", "secure", "navigation_mode", "0"))
                         return "أزرار التنقل رجعت"
                     }
                     val v = taken(c, "free_edges") ?: "2"
-                    Sh.exec(listOf("settings", "put", "secure", "navigation_mode", v.ifBlank { "2" }))
+                    run1(listOf("settings", "put", "secure", "navigation_mode", v.ifBlank { "2" }))
                     return "الإيماءات رجعت"
                 }
                 "syncpause" -> {
                     val keys = listOf("wifi_scan_always_enabled", "bluetooth_scan_always_enabled")
                     if (on) {
                         keys.forEach { k ->
-                            keep(c, "sync_$k", Sh.exec(listOf("settings", "get", "global", k)).trim())
-                            Sh.exec(listOf("settings", "put", "global", k, "0"))
+                            keep(c, "sync_$k", run1(listOf("settings", "get", "global", k)).trim())
+                            run1(listOf("settings", "put", "global", k, "0"))
                         }
                         return "البحث والمزامنة اتقفلوا"
                     }
                     keys.forEach { k ->
                         val v = taken(c, "sync_$k") ?: "1"
-                        Sh.exec(listOf("settings", "put", "global", k, v.ifBlank { "1" }))
+                        run1(listOf("settings", "put", "global", k, v.ifBlank { "1" }))
                     }
                     return "البحث رجع"
                 }
                 "novib" -> {
                     if (on) {
-                        keep(c, "novib", Sh.exec(listOf("settings", "get", "system", "haptic_feedback_enabled")).trim())
-                        Sh.exec(listOf("settings", "put", "system", "haptic_feedback_enabled", "0"))
+                        keep(c, "novib", run1(listOf("settings", "get", "system", "haptic_feedback_enabled")).trim())
+                        run1(listOf("settings", "put", "system", "haptic_feedback_enabled", "0"))
                         return "الاهتزاز اتقفل"
                     }
                     val v = taken(c, "novib") ?: "1"
-                    Sh.exec(listOf("settings", "put", "system", "haptic_feedback_enabled", v.ifBlank { "1" }))
+                    run1(listOf("settings", "put", "system", "haptic_feedback_enabled", v.ifBlank { "1" }))
                     return "الاهتزاز رجع"
                 }
                 "noprint" -> {
                     if (on) {
-                        Sh.exec(listOf("pm", "disable-user", "--user", "0", "com.android.printspooler"))
+                        run1(listOf("pm", "disable-user", "--user", "0", "com.android.printspooler"))
                         return "الطباعة اتقفلت"
                     }
-                    Sh.exec(listOf("pm", "enable", "com.android.printspooler"))
+                    run1(listOf("pm", "enable", "com.android.printspooler"))
                     return "الطباعة رجعت"
                 }
                 "rarely" -> {
                     val list = freezeList(c)
                     if (list.isEmpty()) return "مفيش تطبيقات مختارة"
                     list.forEach { pkg ->
-                        if (on) Sh.exec(listOf("pm", "disable-user", "--user", "0", pkg))
-                        else Sh.exec(listOf("pm", "enable", pkg))
+                        if (on) run1(listOf("pm", "disable-user", "--user", "0", pkg))
+                        else run1(listOf("pm", "enable", pkg))
                     }
                     return if (on) "${list.size} تطبيق اتعطّل" else "${list.size} تطبيق رجع"
                 }
                 "idle" -> {
                     val list = freezeList(c)
                     if (list.isEmpty()) return "مفيش تطبيقات مختارة"
-                    list.forEach { pkg -> Sh.exec(listOf("am", "set-inactive", pkg, if (on) "true" else "false")) }
+                    list.forEach { pkg -> run1(listOf("am", "set-inactive", pkg, if (on) "true" else "false")) }
                     return if (on) "${list.size} تطبيق في النوم" else "التطبيقات صحيت"
                 }
                 "turbo" -> {
                     val games = GameMode.list(c)
                     if (games.isEmpty()) return "مفيش ألعاب في الليستة"
                     if (on) {
-                        games.forEach { pkg -> Sh.exec(listOf("cmd", "package", "compile", "-m", "speed", "-f", pkg), 120, 400) }
+                        games.forEach { pkg -> run1(listOf("cmd", "package", "compile", "-m", "speed", "-f", pkg), 120, 400) }
                         return "اللعبة اتجمّعت"
                     }
                     return "مفيش حاجة ترجع"
                 }
                 "gfxclean" -> {
                     if (!on) return "مفيش حاجة ترجع"
-                    freezeList(c).forEach { pkg -> Sh.exec(listOf("am", "send-trim-memory", pkg, "RUNNING_CRITICAL")) }
-                    Sh.exec(listOf("am", "kill-all"))
+                    freezeList(c).forEach { pkg -> run1(listOf("am", "send-trim-memory", pkg, "RUNNING_CRITICAL")) }
+                    run1(listOf("am", "kill-all"))
                     return "الخلفية اتقفلت والذاكرة اتفضّت"
                 }
                 "postupdate", "counter", "ping", "auto" -> {
@@ -520,21 +564,35 @@ object Booster {
                         "ok: الوكيل اتفتح"
                     } catch (e: Throwable) { "fail: مقدرتش أفتح" }
                 }
+                "doctor" -> {
+                    if (!Sh.granted()) return "محتاج Shizuku — افتح Shizuku واسمح للتطبيق"
+                    out.setLength(0)
+                    run1(listOf("id"))
+                    run1(listOf("wm", "size"))
+                    run1(listOf("settings", "get", "global", "window_animation_scale"))
+                    freezeList(c).take(1).forEach { pkg ->
+                        run1(listOf("am", "get-standby-bucket", pkg))
+                        run1(listOf("cmd", "appops", "get", pkg, "RUN_IN_BACKGROUND"))
+                    }
+                    val games = GameMode.list(c)
+                    if (games.isNotEmpty()) run1(listOf("cmd", "game", "get", "--user", "current", games[0]))
+                    "ok: " + out.toString().take(600)
+                }
                 "rammode" -> {
                     if (!Sh.granted()) return "محتاج Shizuku"
-                    Sh.exec(listOf("am", "kill-all"))
-                    Sh.exec(listOf("pm", "trim-caches", "999G"), 60, 400)
+                    run1(listOf("am", "kill-all"))
+                    run1(listOf("pm", "trim-caches", "999G"), 60, 400)
                     "ok: الذاكرة اتفضّت"
                 }
                 "caches" -> {
                     if (!Sh.granted()) return "محتاج Shizuku"
-                    Sh.exec(listOf("pm", "trim-caches", "999G"), 60, 400)
+                    run1(listOf("pm", "trim-caches", "999G"), 60, 400)
                     "ok: الكاش اتمسح"
                 }
                 "compile" -> {
                     if (!Sh.granted()) return "محتاج Shizuku"
                     val list = freezeList(c)
-                    list.forEach { pkg -> Sh.exec(listOf("cmd", "package", "compile", "-m", "speed", "-f", pkg), 120, 400) }
+                    list.forEach { pkg -> run1(listOf("cmd", "package", "compile", "-m", "speed", "-f", pkg), 120, 400) }
                     "ok: اتجمع ${list.size} تطبيق"
                 }
                 else -> "fail: مفيش حاجة اسمها $id"
@@ -546,18 +604,18 @@ object Booster {
     fun allOff(c: Context) {
         try {
             if (!Sh.granted()) return
-            Sh.exec(listOf("wm", "size", taken(c, "res80") ?: "reset"))
+            run1(listOf("wm", "size", taken(c, "res80") ?: "reset"))
             val rot = taken(c, "rot") ?: "1"
-            Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", rot.ifBlank { "1" }))
+            run1(listOf("settings", "put", "system", "accelerometer_rotation", rot.ifBlank { "1" }))
             listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
                 val v = taken(c, "anim_$k") ?: "1.0"
-                Sh.exec(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
+                run1(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
             }
             freezeList(c).forEach { pkg ->
-                val b = taken(c, "freeze_$pkg"); if (b != null) Sh.exec(listOf("am", "set-standby-bucket", pkg, b.ifBlank { "active" }))
-                val n = taken(c, "net_$pkg"); if (n != null) Sh.exec(listOf("am", "set-standby-bucket", pkg, n.ifBlank { "active" }))
+                val b = taken(c, "freeze_$pkg"); if (b != null) run1(listOf("am", "set-standby-bucket", pkg, b.ifBlank { "active" }))
+                val n = taken(c, "net_$pkg"); if (n != null) run1(listOf("am", "set-standby-bucket", pkg, n.ifBlank { "active" }))
                 taken(c, "bg_$pkg")
-                Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
+                run1(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
             }
         } catch (e: Throwable) {}
         val mv = taken(c, "mute")?.toIntOrNull()
@@ -572,14 +630,14 @@ object Booster {
 
     /** The refresh rate, and the game's frame rate if the surface will tell us. */
     fun readHz(): String = try {
-        val d = Sh.exec(listOf("dumpsys", "display"))
+        val d = run1(listOf("dumpsys", "display"))
         val m = Regex("mRefreshRate=([0-9.]+)").find(d) ?: Regex("refreshRate=([0-9.]+)").find(d)
         m?.groupValues?.get(1)?.toDoubleOrNull()?.let { "${Math.round(it)}Hz" } ?: "--"
     } catch (e: Throwable) { "--" }
 
     /** One ping, in milliseconds, or -1. */
     fun pingOnce(): Int = try {
-        val r = Sh.exec(listOf("ping", "-c", "1", "-W", "2", "8.8.8.8"), 6, 400)
+        val r = run1(listOf("ping", "-c", "1", "-W", "2", "8.8.8.8"), 6, 400)
         Regex("time=([0-9.]+)").find(r)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() ?: -1
     } catch (e: Throwable) { -1 }
 }

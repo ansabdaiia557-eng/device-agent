@@ -653,10 +653,11 @@ internal fun MainActivity.boosterRow(c: Context, r: Booster.Row): View {
     }
     val texts = Ui.col(c)
     texts.addView(Ui.txt(c, r.label, 15f, if (r.ready) Ui.TEXT else Ui.DIM, true))
-    val sub = if (r.why != null) r.why else r.hint
+    val err = Booster.lastError(c, r.id)
+    val sub = if (r.why != null) r.why else if (err != null) "آخر محاولة فشلت: " + err else r.hint
     if (!sub.isNullOrEmpty()) {
         texts.addView(Ui.space(c, 3))
-        texts.addView(Ui.txt(c, sub, 11.5f, Ui.DIM))
+        texts.addView(Ui.txt(c, sub, 11.5f, if (err != null && r.why == null) 0xFFFF8A8A.toInt() else Ui.DIM))
     }
     row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -690,7 +691,15 @@ internal fun MainActivity.boosterRow(c: Context, r: Booster.Row): View {
             setPadding(dp(12), dp(5), dp(12), dp(5))
             Ui.surface(this, c, 12f, Ui.A_CARD, Ui.A_STROKE)
             isClickable = true
-            setOnClickListener { toast(Booster.action(c, r.id)); rebuild() }
+            setOnClickListener {
+                val res = Booster.action(c, r.id)
+                if (r.id == "doctor") {
+                    AlertDialog.Builder(c).setTitle("نتيجة الفحص")
+                        .setMessage(res.removePrefix("ok: ").removePrefix("fail: "))
+                        .setPositiveButton("تمام", null).show()
+                } else toast(res)
+                rebuild()
+            }
         })
         else -> {
             val sw = Switch(c).apply {
