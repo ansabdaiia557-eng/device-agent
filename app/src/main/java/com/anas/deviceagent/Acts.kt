@@ -81,6 +81,20 @@ object Acts {
             else -> null
         }
         fun int(lo: Int, hi: Int): Int? = v.toIntOrNull()?.coerceIn(lo, hi)
+        // The booster: one switch at a time, plus all-off.
+        if (key == "booster") return bool()?.let {
+            if (it) BoosterService.start(ctx) else BoosterService.stop(ctx)
+            "ok: البوستر ${if (it) "شغال" else "مقفول"}"
+        } ?: "fail: قيمة غير مفهومة"
+        if (key == "booster_all_off") { Booster.allOff(ctx); return "ok: كل حاجة رجعت زي ما كانت" }
+        if (key.startsWith("booster_")) {
+            val id = key.removePrefix("booster_")
+            val row = Booster.rows().firstOrNull { it.id == id }
+                ?: return "fail: مفيش مفتاح اسمه \"$id\""
+            if (!row.ready) return "fail: \"$id\" لسه مش متبني"
+            val on = bool() ?: !Booster.isOn(ctx, id)
+            return "ok: " + Booster.toggle(ctx, id, on)
+        }
         return when (key) {
             "wp_motion" -> bool()?.let { Motion.set(ctx, it); "ok: حركة الخلفية ${if (it) "شغالة" else "مقفولة"}" } ?: "fail: قيمة غير مفهومة"
             "game_mode" -> bool()?.let { GameMode.setEnabled(ctx, it); "ok: وضع الألعاب ${if (it) "شغال" else "مقفول"}" } ?: "fail: قيمة غير مفهومة"
@@ -103,7 +117,7 @@ object Acts {
             "base2" -> if (v.isBlank()) "fail: فاضي" else { p.edit().putString("base2", v).apply(); "ok: عنوان المزود اتظبط" }
             "model2" -> if (v.isBlank()) "fail: فاضي" else { p.edit().putString("model2", v).apply(); "ok: الموديل بقى $v" }
             "key2" -> if (v.isBlank()) "fail: فاضي" else { p.edit().putString("key2", v).apply(); "ok: المفتاح اتسجل" }
-            else -> "fail: مش عارف الإعداد \"$key\". المتاح: wp_motion, game_mode, aod_on, lock_on, wp_lock_notifs, wp_black_idle, wp_skip, wp_fly, sleep_on, sleep_from, sleep_to, study_dur, study_lock, study_aod, base2, model2, key2"
+            else -> "fail: مش عارف الإعداد \"$key\". المتاح: booster, booster_all_off, booster_<id>, wp_motion, game_mode, aod_on, lock_on, wp_lock_notifs, wp_black_idle, wp_skip, wp_fly, sleep_on, sleep_from, sleep_to, study_dur, study_lock, study_aod, base2, model2, key2"
         }
     }
 
@@ -129,6 +143,7 @@ object Acts {
             "study_min=" + StudyTimer.duration(ctx),
             "study_running=" + (if (st != null && st.running) "yes ${st.minutesLeft()}m left" else "no"),
             "sleep=" + (if (p.getBoolean("sleep_on", false)) "on " else "off ") + clock(p.getInt("sleep_from", 22 * 60)) + "-" + clock(p.getInt("sleep_to", 7 * 60)),
+            "booster=" + (if (BoosterService.running) "running" else "off") + " auto=" + (if (Booster.isOn(ctx, "auto")) "on" else "off"),
             "game_mode=" + (if (GameMode.enabled(ctx)) "on" else "off") + " games=" + GameMode.list(ctx).size + (if (GameMode.active) " ACTIVE" else ""),
             "exams=" + Exams.all(ctx).size
         ).joinToString(" · ")

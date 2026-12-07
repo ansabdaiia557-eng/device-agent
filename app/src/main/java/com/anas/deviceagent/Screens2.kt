@@ -552,6 +552,21 @@ internal fun MainActivity.screenGame(): View {
     }
     body.addView(stops, lpTop(c, 2))
 
+    body.addView(Ui.section(c, "البوستر"))
+    body.addView(Ui.row(c, "بوستر داخل اللعبة",
+        if (BoosterService.running) "شغال — البابل على جنب الشاشة" else "مقفول") {
+        if (BoosterService.running) BoosterService.stop(this) else BoosterService.start(this)
+        toast(if (BoosterService.running) "البوستر شغال" else "البوستر اتقفل")
+        rebuild()
+    }, lpTop(c, 2))
+    body.addView(Ui.row(c, "يفتح لوحده مع اللعبة",
+        if (Booster.isOn(this, "auto")) "شغال" else "مقفول") {
+        val on = !Booster.isOn(this, "auto")
+        prefs.edit().putBoolean("booster_auto", on).apply()
+        toast(if (on) "هيفتح لوحده" else "مش هيفتح لوحده")
+        rebuild()
+    }, lpTop(c))
+
     body.addView(Ui.section(c, "الألعاب"))
     val pkgs = GameMode.list(this)
     if (pkgs.isEmpty()) body.addView(Ui.stateBox(c, "○", "مفيش ألعاب", "ضيف لعبة من تحت، وأول ما تفتح كل حاجة تقف."))

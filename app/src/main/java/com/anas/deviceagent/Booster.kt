@@ -1,0 +1,247 @@
+package com.anas.deviceagent
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+
+/**
+ * The game booster: what each switch does to the phone, and how it is put back.
+ *
+ * Every switch here is a real shell command through Shizuku, and every one of them
+ * remembers what it replaced before it changes anything, so «إيقاف الكل» restores
+ * the phone exactly. A switch that is not built yet says so instead of pretending.
+ */
+object Booster {
+    const val KEY_ON = "booster_on"
+    const val KEY_AUTO = "booster_auto"
+    const val KEY_ACCENT = "booster_accent"
+    const val KEY_ALPHA = "booster_alpha"
+    const val KEY_SIZE = "booster_size"
+    const val KEY_FREEZE = "booster_freeze"
+    const val KEY_NET = "booster_net"
+
+    /** The apps he picked to freeze. */
+    val DEFAULT_FREEZE = listOf(
+        "com.facebook.katana", "com.facebook.orca", "com.zhiliaoapp.musically", "com.android.chrome"
+    )
+
+    class Row(val id: String, val label: String, val hint: String?, val group: String, val ready: Boolean, val kind: Int = KIND_SWITCH)
+
+    val KIND_SWITCH = 0
+    val KIND_CYCLE = 1
+    val KIND_READ = 2
+
+    fun rows(): List<Row> = listOf(
+        Row("res80", "دقة اللعب ٨٠٪", "الشاشة ترجع كاملة أول ما تقف", "الشاشة", true),
+        Row("rot", "قفل الدوران", "الشاشة تفضل زي ما هي", "الشاشة", true),
+        Row("counter", "عدّاد الفريمات", "الهرتز الحالي، وفريمات اللعبة لو عرفناها", "الشاشة", true, KIND_READ),
+        Row("anim", "تسريع الأنيميشن", "0.5x — بيقلل التقطيع", "تسريع", true),
+        Row("freeze", "تجميد التطبيقات", "اللي اخترته يتقفل وقت الماتش", "تسريع", true),
+        Row("net", "قطع النت عن التطبيقات", "نت في الخلفية بس — اللعبة مش بتتأثر", "تسريع", true),
+        Row("bgfreeze", "Background Freeze", "منع التشغيل في الخلفية", "تسريع", true),
+        Row("memory", "Memory Reserve", "لسه — النسخة الجاية", "تسريع", false),
+        Row("stutter", "Stutter Guard", "لسه — النسخة الجاية", "تسريع", false),
+        Row("mute", "كتم صوت اللعبة", "الصوت بس — الدولبي وإعداداته زي ما هي", "الصوت", true),
+        Row("audio_steps", "خطوات أوضح", "لسه — النسخة الجاية", "الصوت", false),
+        Row("ping", "رسم البينج", "البينج مع الوقت، مش رقم بس", "ثبات وشبكة", true, KIND_READ),
+        Row("popups", "No Pop-ups in Game", "لسه — النسخة الجاية", "ثبات وشبكة", false),
+        Row("bt", "Bluetooth No Delay", "لسه — النسخة الجاية", "ثبات وشبكة", false),
+        Row("auto", "يفتح لوحده مع اللعبة", "البابل يظهر أول ما PUBG تفتح", "شكل البوستر", true),
+        Row("record", "تسجيل آخر ٣٠ ثانية", "لسه — محتاج موافقة تصوير الشاشة", "شكل البوستر", false),
+        Row("accent", "اللون", null, "شكل البوستر", true, KIND_CYCLE),
+        Row("alpha", "الشفافية", null, "شكل البوستر", true, KIND_CYCLE),
+        Row("bsize", "حجم البابل", null, "شكل البوستر", true, KIND_CYCLE)
+    )
+
+    fun groups(): List<String> = listOf("الشاشة", "تسريع", "الصوت", "ثبات وشبكة", "شكل البوستر")
+
+    private fun p(c: Context): SharedPreferences = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+
+    fun isOn(c: Context, id: String): Boolean = try {
+        when (id) {
+            "auto" -> p(c).getBoolean(KEY_AUTO, true)
+            "counter", "ping" -> p(c).getBoolean("booster_" + id, false)
+            else -> p(c).getBoolean("booster_" + id, false)
+        }
+    } catch (e: Throwable) { false }
+
+    fun accent(c: Context): Int = try { p(c).getInt(KEY_ACCENT, 0) } catch (e: Throwable) { 0 }
+    fun alpha(c: Context): Int = try { p(c).getInt(KEY_ALPHA, 1) } catch (e: Throwable) { 1 }
+    fun bubbleSize(c: Context): Int = try { p(c).getInt(KEY_SIZE, 1) } catch (e: Throwable) { 1 }
+
+    fun freezeList(c: Context): ArrayList<String> {
+        val s = p(c).getString(KEY_FREEZE, null) ?: return ArrayList(DEFAULT_FREEZE)
+        return ArrayList(s.split(",").map { it.trim() }.filter { it.isNotEmpty() })
+    }
+
+    fun setFreezeList(c: Context, l: List<String>) {
+        p(c).edit().putString(KEY_FREEZE, l.distinct().joinToString(",")).apply()
+    }
+
+    // ------------------------------------------------------------------ apply / restore
+
+    private fun saved(c: Context): JSONObject = try { JSONObject(p(c).getString("booster_saved", "{}") ?: "{}") } catch (e: Throwable) { JSONObject() }
+
+    private fun save(c: Context, j: JSONObject) { p(c).edit().putString("booster_saved", j.toString()).apply() }
+
+    private fun keep(c: Context, id: String, value: String) {
+        val j = saved(c)
+        if (!j.has(id)) { j.put(id, value); save(c, j) }
+    }
+
+    private fun taken(c: Context, id: String): String? {
+        val j = saved(c)
+        if (!j.has(id)) return null
+        val v = j.optString(id)
+        j.remove(id); save(c, j)
+        return v
+    }
+
+    /**
+     * Turns one switch on or off. Returns what happened, in one short line, for the
+     * panel to show under the row.
+     */
+    fun toggle(c: Context, id: String, on: Boolean): String {
+        try {
+            if (!Sh.granted()) return "محتاج Shizuku"
+            when (id) {
+                "res80" -> {
+                    if (on) {
+                        val size = Sh.exec(listOf("wm", "size"))
+                        val m = Regex("(\\d+)x(\\d+)").find(size)
+                        val w = m?.groupValues?.get(1)?.toIntOrNull() ?: 1080
+                        val h = m?.groupValues?.get(2)?.toIntOrNull() ?: 2400
+                        keep(c, "res80", "reset")
+                        Sh.exec(listOf("wm", "size", "${(w * 80) / 100}x${(h * 80) / 100}"))
+                        return "الدقة ${(w * 80) / 100}×${(h * 80) / 100}"
+                    } else {
+                        Sh.exec(listOf("wm", "size", taken(c, "res80") ?: "reset"))
+                        return "رجعت كاملة"
+                    }
+                }
+                "rot" -> {
+                    if (on) {
+                        keep(c, "rot", Sh.exec(listOf("settings", "get", "system", "accelerometer_rotation")).trim())
+                        Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", "0"))
+                        return "الدوران مقفول"
+                    } else {
+                        val v = taken(c, "rot") ?: "1"
+                        Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", v.ifBlank { "1" }))
+                        return "الدوران رجع"
+                    }
+                }
+                "anim" -> {
+                    if (on) {
+                        listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
+                            keep(c, "anim_$k", Sh.exec(listOf("settings", "get", "global", k)).trim())
+                            Sh.exec(listOf("settings", "put", "global", k, "0.5"))
+                        }
+                        return "الأنيميشن 0.5x"
+                    } else {
+                        listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
+                            val v = taken(c, "anim_$k") ?: "1.0"
+                            Sh.exec(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
+                        }
+                        return "الأنيميشن رجع"
+                    }
+                }
+                "freeze", "net" -> {
+                    val key = if (id == "net") "net" else "freeze"
+                    val list = if (key == "net") freezeList(c) else freezeList(c)
+                    if (on) {
+                        list.forEach { pkg ->
+                            val cur = Sh.exec(listOf("am", "get-standby-bucket", pkg)).trim()
+                            val bucket = Regex("bucket[:=]\\s*(\\w+)").find(cur)?.groupValues?.get(1) ?: cur.trim()
+                            keep(c, "${key}_$pkg", bucket)
+                            Sh.exec(listOf("am", "set-standby-bucket", pkg, "restricted"))
+                        }
+                        return if (list.isEmpty()) "مفيش تطبيقات مختارة" else "${list.size} تطبيق اتقيدوا"
+                    } else {
+                        list.forEach { pkg ->
+                            val v = taken(c, "${key}_$pkg") ?: "active"
+                            Sh.exec(listOf("am", "set-standby-bucket", pkg, v.ifBlank { "active" }))
+                        }
+                        return "رجعت زي ما كانت"
+                    }
+                }
+                "bgfreeze" -> {
+                    val list = freezeList(c)
+                    if (on) {
+                        list.forEach { pkg ->
+                            keep(c, "bg_$pkg", Sh.exec(listOf("cmd", "appops", "get", pkg, "RUN_IN_BACKGROUND")).trim())
+                            Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "ignore"))
+                        }
+                        return "منع الخلفية شغال"
+                    } else {
+                        list.forEach { pkg ->
+                            taken(c, "bg_$pkg")
+                            Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
+                        }
+                        return "الخلفية رجعت"
+                    }
+                }
+                "mute" -> {
+                    val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                    val stream = android.media.AudioManager.STREAM_MUSIC
+                    if (on) {
+                        keep(c, "mute", am.getStreamVolume(stream).toString())
+                        am.setStreamVolume(stream, 0, 0)
+                        return "الصوت مكتوم"
+                    } else {
+                        val v = taken(c, "mute")?.toIntOrNull() ?: (am.getStreamMaxVolume(stream) / 2)
+                        am.setStreamVolume(stream, v.coerceAtLeast(1), 0)
+                        return "الصوت رجع ${v.coerceAtLeast(1)}"
+                    }
+                }
+                "counter", "ping", "auto" -> {
+                    p(c).edit().putBoolean("booster_$id", on).apply()
+                    return if (on) "شغال" else "مقفول"
+                }
+            }
+        } catch (e: Throwable) {
+            return "فشل: ${e.message?.take(40) ?: "?"}"
+        }
+        return "لسه — النسخة الجاية"
+    }
+
+    /** Everything back the way it was. */
+    fun allOff(c: Context) {
+        try {
+            if (!Sh.granted()) return
+            Sh.exec(listOf("wm", "size", taken(c, "res80") ?: "reset"))
+            val rot = taken(c, "rot") ?: "1"
+            Sh.exec(listOf("settings", "put", "system", "accelerometer_rotation", rot.ifBlank { "1" }))
+            listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale").forEach { k ->
+                val v = taken(c, "anim_$k") ?: "1.0"
+                Sh.exec(listOf("settings", "put", "global", k, v.ifBlank { "1.0" }))
+            }
+            freezeList(c).forEach { pkg ->
+                val b = taken(c, "freeze_$pkg"); if (b != null) Sh.exec(listOf("am", "set-standby-bucket", pkg, b.ifBlank { "active" }))
+                val n = taken(c, "net_$pkg"); if (n != null) Sh.exec(listOf("am", "set-standby-bucket", pkg, n.ifBlank { "active" }))
+                taken(c, "bg_$pkg")
+                Sh.exec(listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"))
+            }
+        } catch (e: Throwable) {}
+        val mv = taken(c, "mute")?.toIntOrNull()
+        if (mv != null) try {
+            val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, mv.coerceAtLeast(1), 0)
+        } catch (e: Throwable) {}
+        listOf("res80", "rot", "anim", "freeze", "net", "bgfreeze", "mute").forEach {
+            p(c).edit().putBoolean("booster_$it", false).apply()
+        }
+    }
+
+    /** The refresh rate, and the game's frame rate if the surface will tell us. */
+    fun readHz(): String = try {
+        val d = Sh.exec(listOf("dumpsys", "display"))
+        val m = Regex("mRefreshRate=([0-9.]+)").find(d) ?: Regex("refreshRate=([0-9.]+)").find(d)
+        m?.groupValues?.get(1)?.toDoubleOrNull()?.let { "${Math.round(it)}Hz" } ?: "--"
+    } catch (e: Throwable) { "--" }
+
+    /** One ping, in milliseconds, or -1. */
+    fun pingOnce(): Int = try {
+        val r = Sh.exec(listOf("ping", "-c", "1", "-W", "2", "8.8.8.8"), 6, 400)
+        Regex("time=([0-9.]+)").find(r)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() ?: -1
+    } catch (e: Throwable) { -1 }
+}

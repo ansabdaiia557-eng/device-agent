@@ -68,6 +68,9 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen"
             android:launchMode="singleInstance" android:excludeFromRecents="true"
             android:screenOrientation="portrait" android:showWhenLocked="true" android:taskAffinity="" />
+        <service android:name=".BoosterService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="in-game booster overlay" />
+        </service>
         <service android:name=".LockService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="custom lock screen" />
         </service>
