@@ -91,6 +91,18 @@ internal fun MainActivity.screenChat(): View {
     }
     top.addView(newChat, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(8) })
 
+    // Game mode has its own door on the main screen: it is a thing of its own, not a
+    // settings row, and it will grow.
+    val gameBtn = Ui.txt(c, "الألعاب", 11.5f, if (GameMode.active) Ui.GREEN else Ui.DIM, GameMode.active).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(10), 0, dp(10), 0)
+        Ui.surface(this, c, 999f, Ui.A_CARD, Ui.A_STROKE_SOFT)
+        isClickable = true
+        setOnClickListener { go("game") }
+        Ui.press(this, 0.92f)
+    }
+    top.addView(gameBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)).apply { leftMargin = dp(8) })
+
     val gear = Ui.txt(c, "⚙", 16f, Ui.DIM).apply {
         gravity = Gravity.CENTER
         Ui.surface(this, c, 999f, Ui.A_CARD, Ui.A_STROKE_SOFT)

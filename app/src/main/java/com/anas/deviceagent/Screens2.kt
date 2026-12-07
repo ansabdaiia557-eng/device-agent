@@ -462,7 +462,6 @@ internal fun MainActivity.screenSettings(): View {
     body.addView(Ui.row(c, "الإشعارات", "الإشعارات العائمة وعدم الإزعاج") { go("notif") }, lpTop(c))
     body.addView(Ui.row(c, "Terminal", "أوامر شل على الجهاز") { go("terminal") }, lpTop(c))
     body.addView(Ui.row(c, "الخلفية", "المشهد: " + (MusicState.mode.ifBlank { "—" })) { go("wallpaper") }, lpTop(c))
-    body.addView(Ui.row(c, "وضع الألعاب", GameMode.stateLine(this)) { go("game") }, lpTop(c))
 
     body.addView(Ui.section(c, "شاشة القفل"))
     body.addView(Ui.row(c, "شاشة القفل", if (prefs.getBoolean("lock_on", false)) "مفعّلة" else "مقفولة") { go("lock") }, lpTop(c, 2))
@@ -492,7 +491,7 @@ internal fun MainActivity.appLabel(pkg: String): String = try {
 internal fun MainActivity.screenGame(): View {
     val c = this
     val root = pageRoot()
-    root.addView(subBar("وضع الألعاب", "لما لعبة تفتح، كل حاجة تقف لوحدها"))
+    root.addView(subBar("وضع الألعاب", "شاشة لوحدها — وكل حاجة جديدة في اللعب هتنزل هنا"))
     val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER }
     val body = body()
     scroll.addView(body)
@@ -507,27 +506,19 @@ internal fun MainActivity.screenGame(): View {
         frontNow == packageName -> "التطبيق نفسه"
         else -> appLabel(frontNow)
     }
+    val on = GameMode.enabled(this)
 
-    val state = Ui.card(c)
-    state.addView(Ui.txt(c, "الحالة", 12.5f, Ui.FAINT))
-    state.addView(Ui.space(c, 8))
-    state.addView(Ui.txt(c, GameMode.stateLine(this), 15f, Ui.TEXT, true))
-    state.addView(Ui.space(c, 8))
-    state.addView(Ui.keyValue(c, "في المقدمة دلوقتي", frontLabel))
+    val state = Ui.card(c, 18)
+    state.addView(Ui.txt(c, "الوضع", 12.5f, Ui.FAINT))
     state.addView(Ui.space(c, 6))
-    state.addView(Ui.txt(c, if (GameMode.active)
-        "لعبة في المقدمة دلوقتي: شاشة القفل والكبسولة وAlways-On وحركة الخلفية كلهم واقفين."
-        else "مفيش لعبة في المقدمة. كل حاجة شغالة عادي.", 12.5f, Ui.DIM))
-    body.addView(state)
-
-    body.addView(Ui.switchRow(c, "وضع الألعاب", "يشتغل أول ما لعبة من الليستة تفتح", GameMode.enabled(this)) { on ->
-        GameMode.setEnabled(this, on)
-        toast(if (on) "وضع الألعاب شغال" else "وضع الألعاب مقفول")
-        rebuild()
-    }, lpTop(c, 12))
-
+    state.addView(Ui.txt(c, if (!on) "مقفول" else if (GameMode.active) "شغال دلوقتي" else "جاهز", 22f,
+        if (!on) Ui.DIM else if (GameMode.active) Ui.GREEN else Ui.TEXT, true))
+    state.addView(Ui.space(c, 10))
+    state.addView(Ui.keyValue(c, "في المقدمة دلوقتي", frontLabel))
+    state.addView(Ui.keyValue(c, "الألعاب المراقبة", "${GameMode.list(this).size}"))
     if (!GameMode.hasAccess(this)) {
-        body.addView(Ui.row(c, "إذن الاستخدام", "مطلوب عشان نعرف التطبيق اللي في المقدمة") {
+        state.addView(Ui.space(c, 10))
+        state.addView(Ui.ghost(c, "خد إذن الاستخدام") {
             Thread {
                 var ok = false
                 if (Sh.granted()) {
@@ -536,11 +527,30 @@ internal fun MainActivity.screenGame(): View {
                 }
                 runOnUiThread {
                     if (!ok) try { startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (e: Exception) {}
+                    toast(if (ok) "الإذن اتاخد" else "محتاج تاخده من إعدادات النظام")
                     rebuild()
                 }
             }.start()
-        }, lpTop(c))
+        }, Ui.lpFull(c))
     }
+    body.addView(state)
+
+    body.addView(Ui.switchRow(c, "وضع الألعاب", "يشتغل أول ما لعبة من الليستة تفتح", on) { v ->
+        GameMode.setEnabled(this, v)
+        toast(if (v) "وضع الألعاب شغال" else "وضع الألعاب مقفول")
+        rebuild()
+    }, lpTop(c, 12))
+
+    body.addView(Ui.section(c, "اللي بيقف وهو بيلعب"))
+    val stops = Ui.card(c)
+    listOf("شاشة القفل", "Always-On", "الكبسولة", "حركة الخلفية", "إشعارات التطبيق").forEach { name ->
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(7), 0, dp(7)) }
+        row.addView(Ui.txt(c, "✓", 13f, Ui.GREEN, true))
+        row.addView(Ui.txt(c, name, 14f, Ui.TEXT).apply { setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(Ui.txt(c, "واقف", 12.5f, Ui.DIM))
+        stops.addView(row)
+    }
+    body.addView(stops, lpTop(c, 2))
 
     body.addView(Ui.section(c, "الألعاب"))
     val pkgs = GameMode.list(this)
@@ -576,5 +586,6 @@ internal fun MainActivity.screenGame(): View {
                 }.setNegativeButton("إلغاء", null).show()
         }
     }, lpTop(c))
+    body.addView(Ui.space(c, 18))
     return root
 }
