@@ -86,6 +86,14 @@ class MainActivity : Activity() {
         // Game mode: the watcher runs while the screen is on, and the lock service
         // keeps it alive after this screen is gone.
         try { GameMode.watch(this) } catch (e: Throwable) {}
+        // Game mode needs to read the foreground app. Grant that once through Shizuku
+        // so he never has to find the row and press it himself.
+        if (!GameMode.hasAccess(this) && Sh.granted()) {
+            val pkg = packageName
+            Thread {
+                try { Sh.exec(listOf("appops", "set", pkg, "GET_USAGE_STATS", "allow"), 8, 200) } catch (e: Throwable) {}
+            }.start()
+        }
         alive = true
         // first open after installing: the setup screen, and only then
         if (!prefs.getBoolean("setup_done", false)) screenKey = "setup"

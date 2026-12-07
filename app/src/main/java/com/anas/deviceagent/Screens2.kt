@@ -498,10 +498,22 @@ internal fun MainActivity.screenGame(): View {
     scroll.addView(body)
     root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
+    // one look right now, so the screen never shows yesterday's answer
+    GameMode.checkNow(this)
+    val frontNow = GameMode.lastFront
+    val frontLabel = when {
+        !GameMode.hasAccess(this) -> "مش معروف — إذن الاستخدام ناقص"
+        frontNow.isBlank() -> "مفيش تطبيق معروف"
+        frontNow == packageName -> "التطبيق نفسه"
+        else -> appLabel(frontNow)
+    }
+
     val state = Ui.card(c)
     state.addView(Ui.txt(c, "الحالة", 12.5f, Ui.FAINT))
     state.addView(Ui.space(c, 8))
     state.addView(Ui.txt(c, GameMode.stateLine(this), 15f, Ui.TEXT, true))
+    state.addView(Ui.space(c, 8))
+    state.addView(Ui.keyValue(c, "في المقدمة دلوقتي", frontLabel))
     state.addView(Ui.space(c, 6))
     state.addView(Ui.txt(c, if (GameMode.active)
         "لعبة في المقدمة دلوقتي: شاشة القفل والكبسولة وAlways-On وحركة الخلفية كلهم واقفين."

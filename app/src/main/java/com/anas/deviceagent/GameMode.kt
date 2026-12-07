@@ -40,6 +40,10 @@ object GameMode {
     @Volatile var foreground = ""
         private set
 
+    /** Whatever is in front right now, game or not: what the game screen shows. */
+    @Volatile var lastFront = ""
+        private set
+
     fun enabled(c: Context): Boolean = try {
         prefs(c).getBoolean(KEY_ON, true)
     } catch (e: Throwable) { true }
@@ -91,6 +95,7 @@ object GameMode {
     }
 
     private fun apply(c: Context, on: Boolean, pkg: String) {
+        lastFront = pkg
         if (on == active && pkg == foreground) return
         active = on
         foreground = if (on) pkg else ""
@@ -117,6 +122,19 @@ object GameMode {
             } catch (e: Throwable) {}
             h.postDelayed(this, 6000L)
         }
+    }
+
+    /**
+     * One immediate look, for a screen that wants to show the truth without waiting
+     * for the watcher. Same code path, one binder call.
+     */
+    fun checkNow(c: Context) {
+        try {
+            if (!enabled(c)) { apply(c, false, ""); return }
+            val pkg = if (hasAccess(c)) front(c) else ""
+            val isGame = pkg.isNotEmpty() && list(c).contains(pkg) && pkg != c.packageName
+            apply(c, isGame, pkg)
+        } catch (e: Throwable) {}
     }
 
     /** Start looking, once, while the screen is on. Called by the lock service at boot and start. */
