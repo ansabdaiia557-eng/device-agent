@@ -31,11 +31,12 @@ import android.widget.TextView
  */
 object Ui {
     // palette (dark glass, one accent: white; colour only carries state)
-    val BG_TOP = 0xFF0B0F17.toInt()
-    val BG_BOT = 0xFF05060A.toInt()
-    val TEXT = 0xFFF3F5F9.toInt()
-    val DIM = 0xFF98A2B3.toInt()
+    val BG_TOP = 0xFF05070C.toInt()
+    val BG_BOT = 0xFF030408.toInt()
+    val TEXT = 0xFFEDF1F8.toInt()
+    val DIM = 0xFF9AA4B4.toInt()
     val FAINT = 0xFF6B7280.toInt()
+    val BLUE_DEEP = 0xFF2A63F0.toInt()
     val GREEN = 0xFF4ADE80.toInt()
     val GREEN_BG = 0xFF17321F.toInt()
     val RED = 0xFFF87171.toInt()
@@ -44,13 +45,80 @@ object Ui {
     val BLUE = 0xFF7DB2FF.toInt()
 
     // glass layers
-    const val A_CARD = 0x0DFFFFFF
-    const val A_CARD2 = 0x14FFFFFF
-    const val A_TRACK = 0x0AFFFFFF
-    const val A_SEL = 0x1FFFFFFF
-    const val A_STROKE = 0x1AFFFFFF
-    const val A_STROKE_SOFT = 0x0FFFFFFF
+    const val A_CARD = 0x12FFFFFF
+    const val A_CARD2 = 0x1AFFFFFF
+    const val A_TRACK = 0x0FFFFFFF
+    const val A_SEL = 0x24FFFFFF
+    const val A_STROKE = 0x16FFFFFF
+    const val A_STROKE_SOFT = 0x10FFFFFF
     const val A_RIPPLE = 0x33FFFFFF
+    const val HAIRLINE = 0x14FFFFFF
+
+    /** Marks a view as a settings row, so a [Column] can gather rows into one card. */
+    val ROW_TAG = Any()
+    private val GROUP_TAG = Any()
+
+    /**
+     * A vertical container that gathers consecutive settings rows into one glass card
+     * with hairline dividers between them, the way the new screens look. Screens keep
+     * adding rows one by one; the grouping happens here.
+     */
+    class Column(c: Context) : LinearLayout(c) {
+        init { orientation = VERTICAL }
+
+        override fun addView(child: View, index: Int, params: ViewGroup.LayoutParams) {
+            if (child.tag !== ROW_TAG) {
+                super.addView(child, index, params)
+                return
+            }
+            val last = if (childCount > 0) getChildAt(childCount - 1) else null
+            if (last != null && last.tag === GROUP_TAG) {
+                put(last as LinearLayout, child)
+                return
+            }
+            val group = LinearLayout(context).apply {
+                orientation = VERTICAL
+                background = shape(24f, A_CARD, A_STROKE, 1f, context)
+                clipToOutline = true
+                tag = GROUP_TAG
+            }
+            super.addView(group, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            put(group, child)
+        }
+
+        private fun put(group: LinearLayout, row: View) {
+            if (group.childCount > 0) {
+                val line = View(context).apply { setBackgroundColor(HAIRLINE) }
+                group.addView(line, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                    marginStart = dp(context, 16f); marginEnd = dp(context, 16f)
+                })
+            }
+            group.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    /** A glass card that also separates consecutive rows with a hairline. */
+    class CardBox(c: Context, radiusDp: Float, fill: Int) : LinearLayout(c) {
+        init {
+            orientation = VERTICAL
+            background = shape(radiusDp, fill, A_STROKE, 1f, c)
+            clipToOutline = true
+        }
+
+        override fun addView(child: View, index: Int, params: ViewGroup.LayoutParams) {
+            if (child.tag === ROW_TAG && childCount > 0) {
+                val line = View(context).apply { setBackgroundColor(HAIRLINE) }
+                super.addView(line, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                    marginStart = dp(context, 16f); marginEnd = dp(context, 16f)
+                })
+            }
+            super.addView(child, index, params)
+        }
+    }
 
     private var reg: Typeface? = null
     private var bold: Typeface? = null
@@ -116,9 +184,7 @@ object Ui {
     }
 
     fun card(c: Context, padDp: Int = 16, radiusDp: Float = 24f, fill: Int = A_CARD): LinearLayout =
-        LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            background = shape(radiusDp, fill, A_STROKE, 1f, c)
+        CardBox(c, radiusDp, fill).apply {
             setPadding(dpi(c, padDp), dpi(c, padDp), dpi(c, padDp), dpi(c, padDp))
         }
 
@@ -143,29 +209,30 @@ object Ui {
         }
 
     fun section(c: Context, label: String): TextView =
-        txt(c, label, 12.5f, FAINT).apply {
-            setPadding(dpi(c, 26), dpi(c, 18), dpi(c, 26), dpi(c, 8))
+        txt(c, label, 12f, FAINT).apply {
+            setPadding(dpi(c, 6), dpi(c, 18), dpi(c, 6), dpi(c, 7))
         }
 
-    /** A settings row: bold label right, quiet value, chevron when it opens something. */
+    /** A settings row: bold label, quiet line under it, chevron when it opens something. */
     fun row(c: Context, label: String, value: String? = null, onClick: (() -> Unit)? = null): LinearLayout {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dpi(c, 58)
-            setPadding(dpi(c, 18), dpi(c, 12), dpi(c, 16), dpi(c, 12))
-            surface(this, c, 20f, A_CARD)
+            minimumHeight = dpi(c, 72)
+            setPadding(dpi(c, 16), dpi(c, 12), dpi(c, 16), dpi(c, 12))
+            tag = ROW_TAG
         }
         if (onClick != null) {
             row.isClickable = true
             row.setOnClickListener { onClick() }
+            row.background = RippleDrawable(ColorStateList.valueOf(A_RIPPLE), null, null)
             press(row, 0.985f)
         }
         val texts = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(txt(c, label, 16f, TEXT, true))
+        texts.addView(txt(c, label, 15.5f, TEXT, true))
         if (!value.isNullOrEmpty()) {
             texts.addView(space(c, 3))
             texts.addView(txt(c, value, 12.5f, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -178,10 +245,13 @@ object Ui {
     }
 
     fun primary(c: Context, label: String, onClick: () -> Unit): TextView =
-        txt(c, label, 15.5f, 0xFF0A0C10.toInt(), true).apply {
+        txt(c, label, 15.5f, 0xFFFFFFFF.toInt(), true).apply {
             gravity = Gravity.CENTER
             setPadding(dpi(c, 20), dpi(c, 15), dpi(c, 20), dpi(c, 15))
-            background = shape(999f, 0xFFF3F5F9.toInt(), 0, 0f, c)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF4E92FF.toInt(), BLUE_DEEP)).apply {
+                cornerRadius = dp(c, 16f).toFloat()
+            }
             isClickable = true
             setOnClickListener { onClick() }
             press(this)
@@ -191,7 +261,7 @@ object Ui {
         txt(c, label, 15f, TEXT, true).apply {
             gravity = Gravity.CENTER
             setPadding(dpi(c, 18), dpi(c, 14), dpi(c, 18), dpi(c, 14))
-            surface(this, c, 999f, A_CARD2, A_STROKE)
+            surface(this, c, 16f, A_CARD2, A_STROKE)
             isClickable = true
             setOnClickListener { onClick() }
             press(this)
@@ -219,7 +289,7 @@ object Ui {
             val t = txt(c, label, 13.5f, if (sel) TEXT else FAINT, sel).apply {
                 gravity = Gravity.CENTER
                 setPadding(dpi(c, 8), dpi(c, 9), dpi(c, 8), dpi(c, 9))
-                if (sel) background = shape(999f, A_SEL, A_STROKE_SOFT, 1f, c)
+                if (sel) background = shape(999f, 0x3D4E92FF, 0x5A6EA8FF, 1f, c)
                 isClickable = true
                 setOnClickListener {
                     if (i == selected) return@setOnClickListener
@@ -236,24 +306,30 @@ object Ui {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dpi(c, 60)
-            setPadding(dpi(c, 18), dpi(c, 12), dpi(c, 16), dpi(c, 12))
-            background = shape(20f, A_CARD, A_STROKE, 1f, c)
+            minimumHeight = dpi(c, 72)
+            setPadding(dpi(c, 16), dpi(c, 12), dpi(c, 16), dpi(c, 12))
+            tag = ROW_TAG
         }
         val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(txt(c, label, 15.5f, TEXT, true))
         if (!sub.isNullOrEmpty()) {
             texts.addView(space(c, 3))
-            texts.addView(txt(c, sub, 12f, DIM))
+            texts.addView(txt(c, sub, 12.5f, DIM))
         }
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val sw = Switch(c).apply {
             isChecked = checked
-            setOnCheckedChangeListener { _, on -> onChange(on) }
-            thumbTintList = ColorStateList.valueOf(if (checked) GREEN else 0xFFB9C0CC.toInt())
-            trackTintList = ColorStateList.valueOf(if (checked) GREEN_BG else 0x33FFFFFF)
+            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            trackTintList = ColorStateList.valueOf(if (checked) 0xFF3E7BFF.toInt() else 0x33FFFFFF)
+            setOnCheckedChangeListener { _, on ->
+                thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                trackTintList = ColorStateList.valueOf(if (on) 0xFF3E7BFF.toInt() else 0x33FFFFFF)
+                onChange(on)
+            }
         }
         row.addView(sw)
+        row.isClickable = true
+        row.background = RippleDrawable(ColorStateList.valueOf(A_RIPPLE), null, null)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
         return row
     }
@@ -261,8 +337,8 @@ object Ui {
     fun slider(c: Context, label: String, min: Int, max: Int, value: Int, fmt: (Int) -> String, onChange: (Int) -> Unit): LinearLayout {
         val box = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(c, 18), dpi(c, 14), dpi(c, 18), dpi(c, 6))
-            background = shape(20f, A_CARD, A_STROKE, 1f, c)
+            setPadding(dpi(c, 16), dpi(c, 14), dpi(c, 16), dpi(c, 10))
+            tag = ROW_TAG
         }
         val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val name = txt(c, label, 14.5f, TEXT, true)
@@ -273,8 +349,8 @@ object Ui {
         val bar = SeekBar(c).apply {
             this.max = (max - min).coerceAtLeast(1)
             progress = (value - min).coerceIn(0, this.max)
-            progressTintList = ColorStateList.valueOf(0xFFF3F5F9.toInt())
-            thumbTintList = ColorStateList.valueOf(0xFFF3F5F9.toInt())
+            progressTintList = ColorStateList.valueOf(0xFF4E92FF.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -326,7 +402,7 @@ object Ui {
             typeface = tf(c, false)
             includeFontPadding = false
             setPadding(dpi(c, 16), dpi(c, 13), dpi(c, 16), dpi(c, 13))
-            background = shape(18f, A_TRACK, A_STROKE_SOFT, 1f, c)
+            background = shape(16f, A_TRACK, A_STROKE, 1f, c)
             maxLines = 1
             if (secret) inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             if (ltr) {
