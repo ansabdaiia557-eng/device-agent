@@ -29,7 +29,7 @@ internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     val bar = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(12), dp(14), dp(20), dp(14))
+        setPadding(dp(12), dp(10), dp(18), dp(12))
         clipChildren = false
         clipToPadding = false
     }
@@ -42,7 +42,7 @@ internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     }
     bar.addView(backBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
     val texts = Ui.col(c).apply { setPadding(dp(12), 0, 0, 0) }
-    texts.addView(Ui.txt(c, title, 24f, Ui.TEXT, true))
+    texts.addView(Ui.txt(c, title, 21f, Ui.TEXT, true))
     if (!sub.isNullOrEmpty()) {
         texts.addView(Ui.space(c, 2))
         // A wrapped subtitle used to lose its last line: the Arabic descenders sit
@@ -60,8 +60,8 @@ internal fun MainActivity.subBar(title: String, sub: String?): LinearLayout {
     return bar
 }
 
-internal fun MainActivity.body(): LinearLayout = Ui.col(this).apply {
-    setPadding(dp(20), dp(6), dp(20), dp(28))
+internal fun MainActivity.body(): LinearLayout = Ui.Column(this).apply {
+    setPadding(dp(18), dp(4), dp(18), dp(28))
 }
 
 // ------------------------------------------------------------------ chat
